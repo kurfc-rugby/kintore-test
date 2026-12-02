@@ -19,7 +19,7 @@
   const pinchList = (d, idx, today, g, from) => memo('pinch', idx, [today, g, from].join('|'), () => L.pinchList(d, idx, today, g, from));
   const feedEvents = (d, idx, today, g, life, n) => memo('feed', idx, [today, g, n].join('|'), () => L.feedEvents(d, idx, today, g, life, n));
   const API = window.KINTORE_API;
-  const VERSION = '2.27.6-t1';
+  const VERSION = '2.27.8-t1';
   const WD = ['日', '月', '火', '水', '木', '金', '土'];
   const PERM = { admin: '管理者', manager: 'マネージャー', captain: '主将', leader: '副主将', member: '一般部員', guest: '見るだけ' };
   // 権限を選ぶ一覧の並び
@@ -469,9 +469,10 @@
   const RETRY_WAIT = [1200, 3000];
   // 時間切れのとき、すぐに1回だけ自動でやり直す操作（読むだけ。動画の再生は除く）。
   // スマホでアプリを裏から戻した直後などは、前のつながりが切れたままで返事が来ないことがある。新しく送り直すと、たいてい数秒で返る。
-  // 1回目は短めに待って（12秒）、やり直しは15秒まで待つ
+  // Google 側で、受け取った通信が動かないまま返事が来ないことがある（2026-12-01 の実測で4回に1回。実行数に「失敗・0秒」と出るもの）。
+  // ふだんは4秒以内に返るので、8秒待って返事がなければ止まったとみなして送り直す。やり直しは2回まで（8秒→10秒→12秒）
   const TIMEOUT_RETRY = { state: 1, memberHistory: 1, logs: 1, feedbackList: 1, sessions: 1, trash: 1, menuArchive: 1, clips: 1, ping: 1 };
-  const FIRST_TRY_MS = 12000;
+  const TRY_MS = [8000, 10000, 12000];
   async function api(op, payload, opt) {
     let ridKey = '';
     if (ONCE_OPS[op]) {
@@ -485,13 +486,13 @@
     try {
       for (let k = 0; ; k++) {
         try {
-          const r = await apiOnce(op, payload, TIMEOUT_RETRY[op] && !timedOut ? FIRST_TRY_MS : 0);
+          const r = await apiOnce(op, payload, TIMEOUT_RETRY[op] ? TRY_MS[timedOut] : 0);
           if (ridKey) RIDS.delete(ridKey);
           if (timedOut) reportNet(op, 'やり直しで読めた', Date.now() - t0);
           return r;
         } catch (e) {
           if (ridKey && !(e && (e.code === 'network' || e.code === 'timeout' || e.busy))) RIDS.delete(ridKey);
-          if (e && e.code === 'timeout' && TIMEOUT_RETRY[op] && !timedOut) { timedOut = 1; k--; continue; } // すぐに送り直す（待たない）
+          if (e && e.code === 'timeout' && TIMEOUT_RETRY[op] && timedOut < TRY_MS.length - 1) { timedOut++; k--; continue; } // すぐに送り直す（待たない）
           if (e && e.code === 'timeout' && timedOut) reportNet(op, 'やり直しても読めなかった', Date.now() - t0);
           if (!(e && e.busy) || !RETRY_OK[op] || k >= RETRY_WAIT.length) throw e;
           await new Promise((ok) => setTimeout(ok, RETRY_WAIT[k] + Math.random() * 1500)); // みんなが同じ時刻にやり直さないよう、少しずらす
@@ -562,6 +563,7 @@
     checkServerVersion(d);
     const gate = d.locked || d.needLogin;
     S.idx = gate ? null : L.buildIndex(d);
+    if (!gate && d.loginAll) clipCacheSync(); // 読み込み済みの動画の一覧を、新しい state にそろえる
     // 全員ログイン（setlog）：「わたし」はログインした本人だけ。選手なら自分の名前を自動で選び、選手でない人（幹部・見るだけ）は、
     // 前の版でこの端末に選んでいた名前を消す（名前を選ぶ画面はもう無いので、残ると別の人が「わたし」になる）
     if (d.loginAll && d.me) {
@@ -3252,7 +3254,7 @@
     }
     tip.style.left = tx / k + 'px'; tip.style.top = ty / k + 'px';
   }
-  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) { window.__tourEl = () => TOUR && TOUR.el; window.__clipCacheClear = () => { S.clipCache = {}; S.clipErr = {}; }; window.__guideOpen = (i, fakePush) => { if (fakePush && !PUSH.endpoint) PUSH.endpoint = 'https://example.invalid/dev'; openGuide(i); return guideList().length; }; window.__setupOpen = (i) => { openSetup(() => {}); if (SETUP && i) setupGo(i); return SETUP ? SETUP.list.length : 0; }; window.__clipThumbReset = () => { S.clipThumb = {}; THUMB.asked = {}; }; window.__api = (op, payload, opt) => api(op, payload, opt); window.__net = () => ({ n: NET.n, bg: NET.bg, q: NET.q.length }); window.__render = () => { const t = performance.now(); render(); return performance.now() - t; }; } // 開発時のテスト用
+  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) { window.__tourEl = () => TOUR && TOUR.el; window.__clipCacheClear = () => { S.clipCache = {}; S.clipErr = {}; }; window.__guideOpen = (i, fakePush) => { if (fakePush && !PUSH.endpoint) PUSH.endpoint = 'https://example.invalid/dev'; openGuide(i); return guideList().length; }; window.__setupOpen = (i) => { openSetup(() => {}); if (SETUP && i) setupGo(i); return SETUP ? SETUP.list.length : 0; }; window.__clipThumbReset = () => { S.clipThumb = {}; THUMB.asked = {}; }; window.__api = (op, payload, opt) => api(op, payload, opt); window.__net = () => ({ n: NET.n, bg: NET.bg, q: NET.q.length }); window.__render = () => { const t = performance.now(); render(); return performance.now() - t; }; window.__reload = async () => { await loadState(); render(); }; } // 開発時のテスト用
   function endTour(done) {
     if (!TOUR) return;
     const t = TOUR; TOUR = null;
@@ -4384,6 +4386,28 @@
     });
   }
   function cacheDrop(id) { Object.keys(S.clipCache).forEach((k) => { const l = S.clipCache[k]; if (Array.isArray(l)) S.clipCache[k] = l.filter((x) => x.id !== id); }); }
+  /** 読み込み済みの動画の一覧（日・週・部員の月）を、新しく読んだ state の動画（最近35日）にそろえる。
+   *  一覧は一度読むと作り直さないので、あとからほかの人が出した動画が「日」に出ず、あとで初めて開いた「週」には出ていた（2026-12-02）。
+   *  35日より前の分（state に無い）と、送っている途中の自分の仮の行は残す */
+  function clipCacheSync() {
+    if (!S.clipCache || !S.data || !Array.isArray(S.data.clips) || !S.data.today) return;
+    const win = L.addDays(S.data.today, -STATE_CLIP_DAYS);
+    const src = S.data.clips.filter((c) => !c.local);
+    Object.keys(S.clipCache).forEach((k) => {
+      const l = S.clipCache[k];
+      if (!Array.isArray(l)) return;
+      let from, to, mid = '';
+      if (/^d:\d{4}-\d\d-\d\d$/.test(k)) from = to = k.slice(2);
+      else if (/^w:\d{4}-\d\d-\d\d$/.test(k)) { from = k.slice(2); to = L.addDays(from, 6); }
+      else if (/^m:[^:]+:\d{4}-\d\d$/.test(k)) { const p = k.split(':'); mid = p[1]; from = p[2] + '-01'; to = p[2] + '-31'; }
+      else return; // 確認の一覧（queue）は別に読み直す
+      if (to < win) return;
+      const lo = from < win ? win : from;
+      const fresh = src.filter((c) => c.d >= lo && c.d <= to && (!mid || c.m === mid));
+      const rest = l.filter((c) => c.d < lo || (c.local && !fresh.some((x) => x.m === c.m && x.at === c.at)));
+      S.clipCache[k] = fresh.concat(rest).sort((a, b) => (a.at < b.at ? 1 : -1));
+    });
+  }
   function markLocal(item) {
     const m = me(); if (!m) return false;
     const d = item.at.slice(0, 10), lid = 'local:' + item.at;
