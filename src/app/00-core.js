@@ -19,7 +19,7 @@
   const pinchList = (d, idx, today, g, from) => memo('pinch', idx, [today, g, from].join('|'), () => L.pinchList(d, idx, today, g, from));
   const feedEvents = (d, idx, today, g, life, n) => memo('feed', idx, [today, g, n].join('|'), () => L.feedEvents(d, idx, today, g, life, n));
   const API = window.KINTORE_API;
-  const VERSION = '2.31.0-t5';
+  const VERSION = '2.31.1-t1';
   const WD = ['日', '月', '火', '水', '木', '金', '土'];
   const PERM = { admin: '管理者', manager: 'マネージャー', captain: '主将', leader: '副主将', member: '一般部員', guest: '見るだけ' };
   // 権限を選ぶ一覧の並び
@@ -48,6 +48,8 @@
   const $ = (s, el) => (el || document).querySelector(s);
   const $$ = (s, el) => Array.from((el || document).querySelectorAll(s));
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  /** 数の欄（全角の数字も可）が lo〜hi の数か（まとめて入れる表の確かめ：B-010） */
+  const bulkNumOk = (v, lo, hi) => { const t = String(v == null ? '' : v).trim().replace(/[０-９．]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0)); const n = Number(t); return t !== '' && isFinite(n) && n >= lo && n <= hi; };
   const nl2br = (s) => esc(s).replace(/\n/g, '<br>');
   // 端末にしまう名前の頭。テスト環境は 'kintoreTest'（本番と同じ github.io なので混ざらないように）
   const SP = (window.KINTORE_STORE || 'kintore') + '.';
@@ -583,7 +585,7 @@
     } finally { clearTimeout(timer); if (fl) INFLIGHT.delete(fl); }
     if (j && typeof j.now === 'number') clockSet(j.now, t0, Date.now());
     else if (j && j._state && typeof j._state.now === 'number') clockSet(j._state.now, t0, Date.now());
-    if (!j.ok) throw { code: j.error, busy: j.error === 'busy', message: j.message || 'エラーが起きました。' };
+    if (!j.ok) throw { code: j.error, busy: j.error === 'busy', message: j.message || 'うまくいきませんでした。少し待ってもう一度試してください。' };
     if (j._state) { if (j._state.ok) S.after = { d: j._state, at: Date.now() }; delete j._state; }
     return j;
   }
@@ -619,7 +621,7 @@
   function setData(d) {
     S.data = d;
     checkServerVersion(d);
-    const gate = d.locked || d.needLogin;
+    const gate = d.locked || d.needLogin || d.pinGate; // pinGate：最初の暗証番号のまま（変更するまで中身は来ない：D-002）
     S.idx = gate ? null : L.buildIndex(d);
     if (!gate && d.loginAll) clipCacheSync(); // 読み込み済みの動画の一覧を、新しい state にそろえる
     // 全員ログイン（setlog）：「わたし」はログインした本人だけ。選手なら自分の名前を自動で選び、選手でない人（幹部・見るだけ）は、

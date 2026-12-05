@@ -164,7 +164,7 @@
   /** その日の種目ごとのいちばん（キー → {w, r, n}） */
   function wkDayBest(items) {
     const o = {};
-    (items || []).forEach((it) => { const c = wkCand(it); if (!c) return; const k = L.exKey(it.n); if (wkBetter(c, o[k])) o[k] = Object.assign({ n: it.n }, c); });
+    (items || []).forEach((it) => { const c = wkCand(it); if (!c) return; const k = wkCanon(it.n); if (wkBetter(c, o[k])) o[k] = Object.assign({ n: it.n }, c); }); // 別名も同じ種目（前回の数字と同じ数え方：A-008）
     return o;
   }
   /** d の日の items が、それより前の日のベストを超えた種目（初めての種目は数えない） */
@@ -193,7 +193,7 @@
   }
   /** 種目の一覧（同じ種目が続く行は1つにまとめて「60kg × 10回 → 70kg × 8回」） */
   function wkItemsHtml(items, d, prs) {
-    return wkGroups(items).map((g) => { const t = wkLinesText(g.its); return '<li><b>' + esc(g.n) + '</b>' + (prs && prs.has(d + '|' + g.k) ? '<em class="wk-pr">ベスト更新</em>' : '') + (t ? '<span>' + esc(t) + '</span>' : '') + '</li>'; }).join('');
+    return wkGroups(items).map((g) => { const t = wkLinesText(g.its); return '<li><b>' + esc(g.n) + '</b>' + (prs && g.n && prs.has(d + '|' + wkCanon(g.n)) ? '<em class="wk-pr">ベスト更新</em>' : '') + (t ? '<span>' + esc(t) + '</span>' : '') + '</li>'; }).join('');
   }
 
   // ---- 入れかけの下書き（2.28.1）：保存できなかったり閉じたりしても、このスマホに残しておく（14日・8件まで）。2.29.0 から種目カードのまま（ex）しまう ----
@@ -258,7 +258,7 @@
     if (!m || !mePlayer()) return;
     d = d || S.data.today;
     openSheet('やったメニュー・' + mdw(d), '<p class="empty small loading">読み込んでいます…</p>', { wide: true });
-    if (!DICT) loadDict(); // 種目を辞典から探す
+    dictNeed(); // 種目を辞典から探す
     const list = await loadWk(m.id);
     if (!$('#sheet-root .sheet')) return;
     if (!list) { $('#sheet-root .sheet-b').innerHTML = '<p class="form-err">読み込めませんでした。' + esc(S.wkErr[m.id] || '') + '</p><div class="actions"><button type="button" class="btn" data-act="sheet-close">閉じる</button><button type="button" class="btn primary" data-act="wk-open" data-d="' + d + '">もう一度</button></div>'; return; }
@@ -630,7 +630,7 @@
   }
   function wkBlock(m) {
     if (!wkCanSee(m.id)) return '';
-    if (!DICT) loadDict(); // 種目の同じさ・部位・重さの目安に使う
+    dictNeed(); // 種目の同じさ・部位・重さの目安に使う
     const st = S.wk[m.id], mine = me().id === m.id;
     if (st === undefined && !S.wkErr[m.id]) loadWk(m.id).then(() => { if (S.route.name === 'member') render(); });
     const head = '<section class="block wk-block"><div class="block-h"><h2>やった種目</h2>' + (mine && mePlayer() ? '<span class="bh-a"><button class="btn small" data-act="wk-open" data-d="' + S.data.today + '">' + icon('plus') + '今日の分</button><button class="btn small" data-act="wk-pick">日付を選ぶ</button></span>' : '') + '</div>';

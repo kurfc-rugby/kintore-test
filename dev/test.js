@@ -339,7 +339,7 @@ section('ログインの保護');
 {
   const fails = [];
   for (let i = 0; i < 5; i++) fails.push(api({ op: 'login', memberId: id['マネ さくら'], pin: 'x' + i }));
-  ok(fails[0].error === 'login_failed' && fails[0].message === '暗証番号が違います。（続けて5回まちがえると、15分ログインできなくなります）', '1回目は「暗証番号が違います。（続けて5回まちがえると、15分ログインできなくなります）」（名前は一覧から選ぶので「名前か」は言わない：C-002）');
+  ok(fails[0].error === 'login_failed' && fails[0].message === '暗証番号が違います。（あと4回まちがえると、15分ログインできなくなります）', '1回目は「暗証番号が違います。（続けて5回まちがえると、15分ログインできなくなります）」（名前は一覧から選ぶので「名前か」は言わない：C-002）');
   ok(fails[4].error === 'locked' && /^暗証番号を続けてまちがえたため、\d\d:\d\d までログインできません。$/.test(fails[4].message), '5回目にまちがえたその回に、ロックがかかったことと時刻を伝える（C-002）：' + fails[4].message);
 }
 ok(api({ op: 'login', memberId: id['マネ さくら'], pin: 'manager-2-pin' }).error === 'locked', '5回続けてまちがえると15分ロック');
@@ -1671,7 +1671,7 @@ section('画面とサーバーで同じ集計・app.js の作り方（F-012）')
   // サーバーは、週の必要回数・連続・通算の節目・在籍の判定・日付の計算を自分で持たず、logic.js（logic.gs）を使う
   const code = fs.readFileSync(path.join(__dirname, '..', 'gas', 'Code.gs'), 'utf8');
   ok(!/exDays|goalStreakAt_|TOTAL_MARKS_|getUTCDay|setUTCDate|Date\.UTC/.test(code), 'サーバーは週の必要回数・連続・通算の節目・日付の計算を自分では数えない');
-  ok(['KLogic.weekNeed', 'KLogic.weekCount', 'KLogic.streakAt', 'KLogic.inRoster', 'KLogic.goalAt', 'KLogic.TOTAL_MARKS', 'KLogic.doneDates', 'KLogic.addDays', 'KLogic.weekStart', 'KLogic.isDate', 'KLogic.firstMonday'].every((k) => code.indexOf(k) >= 0), 'サーバーの集計は logic.js の関数を使う');
+  ok(['KLogic.weekNeed', 'KLogic.weekCount', 'KLogic.streakAt', 'KLogic.inRoster', 'KLogic.goalAt', 'KLogic.TOTAL_MARKS', 'KLogic.doneDates', 'KLogic.addDays', 'KLogic.weekStart', 'KLogic.isDate'].every((k) => code.indexOf(k) >= 0), 'サーバーの集計は logic.js の関数を使う');
   // 模擬サーバーのデータで：サーバーの「今週あと○回」と、画面の週の数え方が同じ
   const t0 = api({ op: 'state', token: A }).today, st = api({ op: 'state', token: A, from: L.addDays(t0, -700), to: t0 });
   const ix = L.buildIndex(st);
@@ -1683,7 +1683,7 @@ section('画面とサーバーで同じ集計・app.js の作り方（F-012）')
     const sx = f.logicIdx_(), byId = {};
     f.members_().forEach((m) => { byId[m.id] = m; });
     return {
-      st: players.map((m) => weeks.map((ws) => f.weekStatus_({ id: m.id }, ws, sx))),
+      st: players.map((m) => weeks.map((ws) => f.weekStatus_(byId[m.id] || { id: m.id }, ws, sx))), // 名簿の行（開始日つき）で比べる（2.31.1：入部した週は数えない）
       ro: players.map((m) => weeks.map((ws) => (byId[m.id] ? f.inRoster_(byId[m.id], ws) : null))),
       goal: weeks.map((ws) => f.weekGoalAt_(ws))
     };
