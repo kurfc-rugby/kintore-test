@@ -208,7 +208,7 @@ async function guideOverflow(pg) {
   ok(await b.p.locator('.clip-grid .clip-card').count() >= 1, '「動画」の一覧に森さんの動画が出る');
   ok(reqs.filter((x) => x === 'video').length === 1, 'Wi‑Fi のときは、一覧を見ていると、押す前にいちばん上の動画を1本だけ先に取っておく（F-022）（' + reqs.filter((x) => x === 'video').length + '本）');
   const yday = await b.p.evaluate(() => { const d = new Date(Date.now() + 9 * 3600e3 - 864e5); return d.toISOString().slice(0, 10); });
-  ok(!reqs.includes('clips:' + yday), '最近35日の前の日は、手元の一覧ですぐ出るので先読みしない');
+  ok(!reqs.includes('clips:' + yday), '最近7日の前の日は、手元の一覧ですぐ出るので先読みしない');
   await b.p.click('[data-act="clip-day"][data-v="-1"]'); await b.p.waitForTimeout(150);
   ok(await b.p.locator('#app .loading').count() === 0, '「＜」で前の日もすぐ出る（読み込んでいますを出さない）');
   await b.p.click('[data-act="clip-day"][data-v="1"]'); await b.p.waitForTimeout(300);
@@ -1118,8 +1118,7 @@ async function guideOverflow(pg) {
         if (op === 'wkNames') await r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, names: [{ n: '謎トレーニング', c: 3, m: 2, d: '2026-11-18' }, { n: 'ベンチ', c: 5, m: 3, d: '2026-11-19' }, { n: 'ベントオーバーロー', c: 2, m: 1, d: '2026-11-17' }] }) });
         else await r.fallback();
       });
-      await ad.p.evaluate(() => { location.hash = '#menus'; }); await ad.p.waitForTimeout(600);
-      await ad.p.click('[data-act="menu-tab"][data-v="exercises"]');
+      await ad.p.evaluate(() => { location.hash = '#exlist'; }); await ad.p.waitForTimeout(600); // 2.31.1：幹部の道具は種目一覧のいちばん上（F-009）
       await ad.p.waitForSelector('.exunk', { timeout: 8000 }).catch(() => {});
       await ad.p.click('.exunk > summary').catch(() => {}); await ad.p.waitForTimeout(200);
       const unk = await ad.p.locator('.exunk').innerText().catch(() => '');
@@ -1203,9 +1202,9 @@ async function guideOverflow(pg) {
       await P.click('.sub-h .ibtn'); await P.waitForTimeout(500);
       ok(await P.evaluate(() => location.hash) === '#home', '「戻る」で開いた画面（ホーム）へ');
       await P.evaluate(() => { location.hash = '#menus'; }); await P.waitForTimeout(500);
-      await P.click('[data-act="menu-tab"][data-v="exercises"]'); await P.waitForTimeout(400);
-      await P.click('#main .exl-link'); await P.waitForTimeout(600);
-      ok(await P.evaluate(() => location.hash) === '#exlist' && await P.locator('.nav a.on[href="#menus"]').count() === 1, 'メニューの「種目の動画」からも開ける（下のタブはメニューのまま）');
+      ok(await P.locator('[data-act="menu-tab"]').count() === 3 && await P.locator('[data-act="menu-tab"][data-v="exercises"]').count() === 0, 'メニューの切り替えは「今日から・これまで・型」の3つ（「種目の動画」は種目一覧にまとめた：F-009）');
+      await P.click('.menu-tabs .seg-link'); await P.waitForTimeout(600);
+      ok(await P.evaluate(() => location.hash) === '#exlist' && await P.locator('.nav a.on[href="#menus"]').count() === 1 && await P.locator('.view-exlist .toolbar [data-act="ex-new"]').count() === 0, 'メニューの切り替えの右の「種目一覧」から開ける（下のタブはメニューのまま。選手には「種目を登録」は出ない）');
       await shot(P, '57-exlist-name');
       await P.click('.sub-h .ibtn'); await P.waitForTimeout(500);
       ok(/^#menus/.test(await P.evaluate(() => location.hash)), '「戻る」でメニューへ');
@@ -1239,7 +1238,7 @@ async function guideOverflow(pg) {
     ok(/アップデート情報/.test(nt) && /2回アップデートしました/.test(nt) && await pl.p.locator('.guide.news .news-h').count() === 2 && /バージョン 2\.31\.1/.test(nt) && /バージョン 2\.31\.0/.test(nt) && nt.indexOf('2.31.1') < nt.indexOf('2.31.0') && !/2\.30\.0/.test(nt) && !/マックス測定とランキング/.test(nt) && !/2026年/.test(nt),
       '見ていない回が2つある選手には、2回分をまとめて1枚で出す（新しい順・見た回は出さない）（' + nt.replace(/\s+/g, ' ').slice(0, 90) + '）');
     ok(/夜中（0時〜4時）の動画は前の日の分/.test(nt) && /12\/5の分/.test(nt) && /動画は1日1本だけ/.test(nt) && /カメラは開きません/.test(nt) && /種目一覧で種目を探せます/.test(nt) && /部位や器具で絞ったり/.test(nt) && nt.indexOf('動画は1日1本') < nt.indexOf('夜中（0時') &&
-      /マックスは今の値を見ながら直せます/.test(nt) && /暗証番号のまちがいが続いたとき/.test(nt) && !/週の途中で入部した人/.test(nt) && await pl.p.locator('.guide.news .news-l li').count() === 5, '中身：2.31.1 の全員向けの2つ（マックス・ロック。幹部向けの「入部した週」は出ない）と 2.31.0 の3つ（夜中・1日1本・種目一覧）');
+      /マックスは今の値を見ながら直せます/.test(nt) && /暗証番号のまちがいが続いたとき/.test(nt) && /種目の説明を見直しました/.test(nt) && !/週の途中で入部した人/.test(nt) && !/部の種目は種目一覧に/.test(nt) && await pl.p.locator('.guide.news .news-l li').count() === 6, '中身：2.31.1 の全員向けの3つ（マックス・ロック・種目の説明。幹部向けの「入部した週」「部の種目」は出ない）と 2.31.0 の3つ（夜中・1日1本・種目一覧）');
     ok(await pl.p.locator('.guide.news [data-act="news-go"]').count() === 1 && /種目一覧を開く/.test(await pl.p.locator('.guide.news [data-act="news-go"]').innerText()), '種目一覧の項目に「種目一覧を開く」');
     await shot(pl.p, '45-news-player');
     await pl.p.click('.guide.news [data-act="news-go"]'); await pl.p.waitForTimeout(600);
@@ -1249,14 +1248,14 @@ async function guideOverflow(pg) {
     await pl.p.evaluate(() => { location.hash = '#settings'; }); await pl.p.waitForTimeout(500);
     { const lb = await pl.p.locator('[data-act="news-open"]').innerText().catch(() => ''); ok(/アップデート情報/.test(lb) && /最新 2\.31\.1/.test(lb), '「設定」に「アップデート情報（最新 2.31.1）」（' + lb.replace(/\s+/g, ' ') + '）'); }
     await pl.p.click('[data-act="news-open"]'); await pl.p.waitForSelector('.guide.news');
-    ok(await pl.p.locator('.news-l li').count() === 2 && await pl.p.locator('.guide.news .news-h').count() === 0 && /バージョン 2\.31\.1/.test(await pl.p.locator('.guide.news .news-v').innerText()) && /「設定」→「アップデート情報」/.test(await pl.p.locator('.guide.news').innerText()), '「設定」→「アップデート情報」で、いちばん新しい回をもう一度見られる（選手には2つ・バージョン 2.31.1）');
+    ok(await pl.p.locator('.news-l li').count() === 3 && await pl.p.locator('.guide.news .news-h').count() === 0 && /バージョン 2\.31\.1/.test(await pl.p.locator('.guide.news .news-v').innerText()) && /「設定」→「アップデート情報」/.test(await pl.p.locator('.guide.news').innerText()), '「設定」→「アップデート情報」で、いちばん新しい回をもう一度見られる（選手には3つ・バージョン 2.31.1）');
     await pl.p.click('.guide.news [data-act="news-close"]'); await pl.p.waitForTimeout(300);
     ok(await pl.p.locator('.guide.news').count() === 0, '「わかりました」で閉じる');
     // 前回まで見ているマネージャー：2.31.0 のうち、全員向けの「種目一覧」だけが出る
     const mg = await ctxNews('マネ 花子', 'test-mgr-01', 3);
     await mg.p.waitForTimeout(1500);
     const mt = await mg.p.locator('.guide.news').innerText().catch(() => '');
-    ok(/アップデート情報/.test(mt) && /バージョン 2\.31\.1/.test(mt) && /バージョン 2\.31\.0/.test(mt) && /種目一覧で種目を探せます/.test(mt) && /週の途中で入部した人/.test(mt) && !/夜中/.test(mt) && !/動画は1日1本だけ/.test(mt) && await mg.p.locator('.news-l li').count() === 4 && await mg.p.locator('.guide.news .news-h').count() === 2, 'マネージャー（選手でない幹部）には、2.31.0 のうち全員向けの「種目一覧」だけと、2.31.1 の3つ（' + mt.replace(/\s+/g, ' ').slice(0, 80) + '）');
+    ok(/アップデート情報/.test(mt) && /バージョン 2\.31\.1/.test(mt) && /バージョン 2\.31\.0/.test(mt) && /種目一覧で種目を探せます/.test(mt) && /週の途中で入部した人/.test(mt) && /部の種目は種目一覧に/.test(mt) && /種目の説明を見直しました/.test(mt) && !/夜中/.test(mt) && !/動画は1日1本だけ/.test(mt) && await mg.p.locator('.news-l li').count() === 6 && await mg.p.locator('.guide.news .news-h').count() === 2, 'マネージャー（選手でない幹部）には、2.31.0 のうち全員向けの「種目一覧」だけと、2.31.1 の5つ（' + mt.replace(/\s+/g, ' ').slice(0, 80) + '）');
     await mg.p.click('.guide.news [data-act="news-close"]'); await mg.p.waitForTimeout(300);
     await pl.c.close(); await mg.c.close();
   }

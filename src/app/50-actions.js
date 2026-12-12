@@ -74,9 +74,9 @@
     'menu-edit': (el) => openMenuForm(el.dataset.id),
     'menu-del': async (el) => {
       const w = S.data.menus.find((x) => x.id === el.dataset.id);
-      if (!w || !confirm('「' + w.title + '」（' + mdw(w.date) + '）を削除しますか？\nすでにつけた実施記録は消えません。')) return;
+      if (!w || !confirm('「' + w.title + '」（' + mdw(w.date) + '）を消しますか？\nすでにつけた「実施した」は消えません。')) return;
       await busy(el, async () => {
-        try { await api('deleteMenu', { id: w.id }); closeSheet(); await loadState(); render(); toast('メニューを削除しました'); }
+        try { await api('deleteMenu', { id: w.id }); closeSheet(); await loadState(); render(); toast('メニューを消しました'); }
         catch (e) { toast(e.message, 'err'); }
       });
     },
@@ -372,10 +372,10 @@
       openExEntry(el.dataset.k);
     },
     'exd-reg': (el) => exdRegister(el.dataset.k),
-    'exl-more': () => { EXL_N += 100; exlRender(); },
     // 種目一覧（2.29.0）：部位・器具で絞る（押し直すと「すべて」）・並べ替え・もっと見る
     'exl2-part': (el) => { S.exl.part = S.exl.part === el.dataset.v ? '' : el.dataset.v; S.exl.n = 100; render(); },
     'exl2-gear': (el) => { S.exl.gear = S.exl.gear === el.dataset.v ? '' : el.dataset.v; S.exl.n = 100; render(); },
+    'exl2-club': (el) => { const v = el.dataset.v === '1'; if (S.exl.club === v) return; S.exl.club = v; S.exl.n = 100; render(); },
     'exl2-sort': (el) => { if (S.exl.sort === el.dataset.v) return; S.exl.sort = el.dataset.v; S.exl.n = 100; store.set('exlSort', S.exl.sort); render(); },
     'exl2-more': () => { S.exl.n += 200; exl2Render(); },
     'exn-open': (el) => openExUnknown(el.dataset.v),
@@ -394,12 +394,11 @@
         } catch (e) { sheetError(e.message); }
       });
     },
-    'ex-part': (el) => { if (S.exPart === el.dataset.v) return; S.exPart = el.dataset.v; EXL_N = 60; render(); },
     'ex-del': async (el) => {
       const x = exList().find((e) => e.id === el.dataset.id);
-      if (!x || !confirm('「' + x.name + '」の動画を削除しますか？\nメニューの「フォーム」ボタンも出なくなります。')) return;
+      if (!x || !confirm('「' + x.name + '」を部の種目から消しますか？\n部で入れた動画とやり方・ポイントが消えます（種目辞典にある種目なら、辞典の説明と動画は残ります）。')) return;
       await busy(el, async () => {
-        try { const r = await api('deleteExercise', { id: x.id }); S.data.exercises = r.exercises; closeSheet(); render(); toast('「' + x.name + '」の動画を削除しました'); }
+        try { const r = await api('deleteExercise', { id: x.id }); S.data.exercises = r.exercises; closeSheet(); render(); toast('「' + x.name + '」を部の種目から消しました'); }
         catch (e) { sheetError(e.message); }
       });
     },
@@ -408,12 +407,12 @@
       if (!t) return;
       // 繰り返しのない型：ふつうの確認（キャンセル＝やめる）。繰り返しのある型：メニューをどうするかを3つから選ぶ（C-019）
       if (!t.repeat.length) {
-        if (!confirm('「' + t.title + '」の型を削除しますか？')) return;
+        if (!confirm('「' + t.title + '」の型を消しますか？')) return;
         await deleteTemplate(el, t, true);
         return;
       }
-      openSheet('型を削除',
-        '<p class="lead-line small">「' + esc(t.title) + '」の型を削除します。明日以降の繰り返しのメニュー（手で直していないもの）はどうしますか？</p>' +
+      openSheet('型を消す',
+        '<p class="lead-line small">「' + esc(t.title) + '」の型を消します。明日以降の繰り返しのメニュー（手で直していないもの）はどうしますか？</p>' +
         '<div class="actions tpl-del-choice"><button type="button" class="btn" data-act="sheet-close">やめる</button>' +
         '<button type="button" class="btn" data-act="tpl-del-go" data-id="' + esc(t.id) + '" data-keep="1">メニューは残す</button>' +
         '<button type="button" class="btn danger" data-act="tpl-del-go" data-id="' + esc(t.id) + '" data-keep="0">メニューも消す</button></div>');
@@ -562,18 +561,18 @@
     'guests-open': () => openGuests(),
     unreg: async (el) => {
       const name = memberName(el.dataset.id);
-      if (!confirm(name + ' さんの登録を消しますか？　ログインが切れて、もう一度登録できるようになります。')) return;
+      if (!confirm(name + ' さんの登録を消しますか？\nログインが切れて、もう一度登録できるようになります。')) return;
       const back = el.dataset.back;
       await busy(el, async () => { try { await api('unregister', { memberId: el.dataset.id }); await loadState(); render(); if (back === 'member') openMemberForm(el.dataset.id); else openRegs(); toast('登録を消しました'); } catch (e) { toast(e.message, 'err'); } });
     },
     'guest-reissue': async (el) => {
       const g = (S.data.guests || []).find((x) => x.id === el.dataset.id); if (!g) return;
-      if (!confirm(g.name + ' さんの暗証番号を出し直しますか？　今のログインは切れます。')) return;
+      if (!confirm(g.name + ' さんの暗証番号を出し直しますか？\n今のログインは切れます。')) return;
       await busy(el, async () => { try { const r = await api('guestSave', { id: g.id, name: g.name, note: g.note || '', reissue: true }); openSheet('暗証番号を出し直しました', '<div class="pinshow"><p>' + esc(g.name) + ' さんの最初の暗証番号</p><div class="pin num">' + esc(r.tempPin) + '</div></div><p class="note">本人に直接伝えてください。最初のログインで自分の暗証番号に変えてもらいます。</p>'); } catch (e) { toast(e.message, 'err'); } });
     },
     'guest-del': async (el) => {
-      const g = (S.data.guests || []).find((x) => x.id === el.dataset.id); if (!g || !confirm(g.name + ' さんを削除しますか？　ログインできなくなります。')) return;
-      await busy(el, async () => { try { await api('guestDelete', { id: g.id }); await loadState(); render(); openGuests(); toast('削除しました'); } catch (e) { toast(e.message, 'err'); } });
+      const g = (S.data.guests || []).find((x) => x.id === el.dataset.id); if (!g || !confirm(g.name + ' さんを消しますか？\nログインできなくなります。')) return;
+      await busy(el, async () => { try { await api('guestDelete', { id: g.id }); await loadState(); render(); openGuests(); toast('消しました'); } catch (e) { toast(e.message, 'err'); } });
     },
     'draft-resume': () => {
       const d = recDraft();
@@ -772,7 +771,7 @@
         try {
           const r = await api('saveTemplate', { template: t });
           closeSheet(); await loadState(); S.menuTab = 'templates'; if (S.route.name !== 'menus') location.hash = '#menus'; render();
-          toast((t.id ? '型を変更しました' : '型を保存しました') + (r.created ? '（メニューを ' + r.created + '件作成）' : '') + (r.updated ? '（' + r.updated + '件をそろえました）' : '') + (r.removed ? '（' + r.removed + '件を削除）' : ''));
+          toast((t.id ? '型を変更しました' : '型を保存しました') + (r.created ? '（メニューを ' + r.created + '件作成）' : '') + (r.updated ? '（' + r.updated + '件をそろえました）' : '') + (r.removed ? '（' + r.removed + '件を消しました）' : ''));
         } catch (e) { sheetError(e.message); }
       });
     },
@@ -1045,7 +1044,6 @@
     const t = ev.target;
     if (t.name === 'content' && t.form && (t.form.dataset.form === 'menu' || t.form.dataset.form === 'template')) updateExHint();
     if (t.dataset && t.dataset.actInput === 'sv-q' && SV) { SV.q = t.value; svRender(); }
-    if (t.dataset && t.dataset.actInput === 'ex-q') { clearTimeout(exqTimer); exqTimer = setTimeout(() => { S.exQ = t.value; EXL_N = 60; exlRender(); }, 120); }
     if (t.dataset && t.dataset.actInput === 'exn-q' && EXN) { EXN.q = t.value; exnRender(); }
     if (t.dataset && t.dataset.actInput === 'exl2-q') { clearTimeout(exl2Timer); exl2Timer = setTimeout(() => { S.exl.q = t.value; S.exl.n = 100; exl2Render(); }, 120); }
     if (t.dataset && t.dataset.actInput === 'arch-q') {

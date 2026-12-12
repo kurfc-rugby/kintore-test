@@ -10,7 +10,7 @@ fs.mkdirSync(out, { recursive: true });
   const ctx = await browser.newContext({ viewport: { width: 375, height: 812 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, reducedMotion: 'reduce', locale: 'ja-JP', timezoneId: 'Asia/Tokyo' });
   const page = await ctx.newPage();
   const errors = []; page.on('pageerror', (e) => errors.push(e.message));
-  await page.addInitScript(() => { localStorage.setItem('kintore.guided', '1'); ['manager', 'leader', 'admin', 'all'].forEach((k) => { localStorage.setItem('kintore.tourAsk:' + k, '1'); localStorage.setItem('kintore.tour:' + k, '1'); }); });
+  await page.addInitScript(() => { localStorage.setItem('kintore.guided', '2'); ['manager', 'leader', 'admin', 'all'].forEach((k) => { localStorage.setItem('kintore.tourAsk:' + k, '1'); localStorage.setItem('kintore.tour:' + k, '1'); }); });
   const scenes = []; let n = 0;
   const wait = (ms) => page.waitForTimeout(ms);
   // 期間を「今」に戻す（次へが押せなくなるまで）
@@ -80,8 +80,9 @@ fs.mkdirSync(out, { recursive: true });
   const g1 = await tapLoc(page.locator('.menus [data-act="menu-open"]', { hasText: 'スクワット' }).first());
   const g2 = await shot();
   await page.keyboard.press('Escape'); await wait(500); await page.evaluate(() => document.activeElement && document.activeElement.blur());
-  const g3 = await tapBeat('[data-act="menu-tab"][data-v="exercises"]', 0);
-  const g4 = await tapLoc(page.locator('.exlib [data-act="ex-open"]', { hasText: 'スクワット' }).first());
+  const g3 = await tapBeat('.menu-tabs .seg-link', 0); // 2.31.1：「種目の動画」は種目一覧にまとめた（F-009）
+  await page.waitForSelector('#exl2 .exlib li', { timeout: 8000 }).catch(() => {});
+  const g4 = await tapLoc(page.locator('#exl2 [data-act="ex-open"]', { hasText: 'スクワット' }).first());
   const g5 = await shot();
   scenes.push({ id: 'form', beats: [g1, { img: g2, hi: '.sheet .exbtn' }, g3, g4, { img: g5 }] });
   await page.keyboard.press('Escape'); await wait(400);
