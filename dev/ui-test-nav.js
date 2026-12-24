@@ -1,6 +1,6 @@
 // 操作のしやすさ（2.33.0）の画面テスト：「戻る」・見ていた場所・入れかけを残す・やったメニュー・動画を続けて見る・幹部と部員の画面
 //   TODAY=2026-11-19 SETLOG=1 node dev/server.js 8772 を動かしてから:
-//   NODE_PATH=... CHROME=... [ONLY=back,scroll,keep,wk,clips,staff,own] node dev/ui-test-nav.js [写真を出すフォルダ]
+//   NODE_PATH=... CHROME=... [ONLY=back,scroll,keep,wk,clips,staff,own,look] node dev/ui-test-nav.js [写真を出すフォルダ]
 const { chromium } = require('playwright');
 const fs = require('fs');
 const BASE = process.env.BASE || 'http://localhost:8772/';
@@ -259,36 +259,70 @@ const JPG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]).toString('base64');
     // Enter
     await W.nth(0).focus(); p.ops.length = 0; await p.keyboard.press('Enter'); await p.waitForTimeout(100); ok(await p.evaluate(() => document.activeElement.name) === 'r' && !!(await title(p)), 'Enter は次の欄へ（保存されて閉じない）', await p.evaluate(() => document.activeElement.name));
     for (let i = 0; i < 6; i++) await p.keyboard.press('Enter'); await p.waitForTimeout(200); ok(!!(await title(p)) && !p.ops.some((o) => o.op === 'saveWorkout'), '続けて Enter を押しても、入力の途中で保存されない');
+    // 2.34.0：「保存」は、押したらすぐ閉じて、裏で送る
+    const srv = async (n) => (await call({ op: 'workouts', token: T[n], memberId: id[n] })).workouts, ME = '岡本 蓮';
+    const late = (ms) => async (route) => { await new Promise((k) => setTimeout(k, ms)); await route.continue(); return true; };
+    const row = async (d) => (await srv(ME)).find((x) => x.d === d), rec = async (d) => ((await row(d)) || { items: [] }).items.map((i) => i.w + 'x' + i.r).join(',');
+    const press = () => p.evaluate(() => document.querySelector('#sheet-root form').requestSubmit());
+    const put1 = async (d, n, w, r) => { await wk(d); await p.fill('#sheet-root .wk-n', n); await p.keyboard.press('Enter'); await W.nth(0).fill(String(w)); await R.nth(0).fill(String(r)); await p.waitForTimeout(400); };
+    const drafts = () => p.evaluate(() => Object.keys(JSON.parse(localStorage.getItem('kintoreTest.wkDraft') || '{}')).length);
+    const sent = () => p.ops.filter((o) => o.op === 'saveWorkout').length, lost = async (route, o) => { await call(Object.assign({}, o)); await route.abort('internetdisconnected'); return true; };
+    const wait1 = (d) => p.$('.wk-wait [data-d="' + d + '"]'), noNet = async (route) => { await route.abort('internetdisconnected'); return true; };
     // 電波なし
     await p.evaluate(() => { Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => !window.__off }); window.__off = true; }); p.down = true;
-    await p.click('#sheet-root button[type="submit"]'); await p.waitForFunction(() => { const e = document.querySelector('#sheet-root .form-err'); return e && !e.hidden && e.textContent; }, null, { timeout: 15000 });
-    ok(/つながったら自動で保存します/.test(await text(p, '#sheet-root .form-err')) && (await p.evaluate(() => { const r = document.querySelector('#sheet-root .form-err').getBoundingClientRect(); return r.top > 0 && r.bottom < innerHeight; })), '電波なしで保存：自動で保存することを、見える所に出す', await text(p, '#sheet-root .form-err')); await shot(p, 'wk-off');
-    await closeX(p); await go(p, '#home'); ok(/のやったメニューが未保存です/.test(await text(p, '.wk-wait')), 'ホームに、まだ保存できていないことが出る', await text(p, '.wk-wait')); ok(/入れてあります（未保存）/.test(await text(p, '.wk-ask')) && !/記録しますか/.test(await text(p, '.wk-ask')), '「今日やったメニューも記録しますか？」と、もう一度は聞かない', await text(p, '.wk-ask')); await shot(p, 'wk-wait');
+    await p.click('#sheet-root button[type="submit"]'); await p.waitForTimeout(500);
+    ok(!(await title(p)) && /電波がないので、まだ保存できていません。つながったら自動で保存します/.test(await toastText(p)), '電波なしで保存：待たずに閉じて、つながったら自動で保存することを伝える', [await title(p), await toastText(p)]); await shot(p, 'wk-off');
+    await go(p, '#home'); ok(/のやったメニューが未保存です/.test(await text(p, '.wk-wait')), 'ホームに、まだ保存できていないことが出る', await text(p, '.wk-wait')); ok(/入れてあります（未保存）/.test(await text(p, '.wk-ask')) && !/記録しますか/.test(await text(p, '.wk-ask')), '「今日やったメニューも記録しますか？」と、もう一度は聞かない', await text(p, '.wk-ask')); await shot(p, 'wk-wait');
     p.down = false; p.ops.length = 0; await p.evaluate(() => { window.__off = false; window.dispatchEvent(new Event('online')); }); await p.waitForTimeout(2500);
-    const srv = async (n) => (await call({ op: 'workouts', token: T[n], memberId: id[n] })).workouts;
-    let w1 = await srv('岡本 蓮'); ok(w1.length === 1 && w1[0].items.length === 3 && w1[0].items[1].w === 70 && !(await p.$('.wk-wait')) && /やったメニューを保存しました/.test(await toastText(p)), '電波がもどると、自分で保存する', [w1.length, await toastText(p)]);
-    ok(await p.evaluate(() => { const o = JSON.parse(localStorage.getItem('kintoreTest.wkDraft') || '{}'); return Object.keys(o).length; }) === 0, '保存できたら、端末の控えは消える');
+    let w1 = await srv(ME); ok(w1.length === 1 && w1[0].items.length === 3 && w1[0].items[1].w === 70 && !(await p.$('.wk-wait')) && /やったメニューを保存しました/.test(await toastText(p)), '電波がもどると、自分で保存する', [w1.length, await toastText(p)]);
+    ok(await drafts() === 0, '保存できたら、端末の控えは消える');
+    // 返事が遅いとき：待たせない・保存できたら知らせる
+    const y0 = day(-8); await put1(y0, 'ベンチプレス', 50, 8); p.hook.saveWorkout = late(2500); p.ops.length = 0; let t0 = Date.now(); await press(); await p.waitForFunction(() => !document.querySelector('#sheet-root .sheet'), null, { timeout: 5000 }); t0 = Date.now() - t0;
+    ok(t0 < 500 && /保存しています/.test(await toastText(p)), '「保存」を押すと、返事を待たずに閉じる（返事が2.5秒かかるとき）', [t0, await toastText(p)]); await shot(p, 'wk-saving');
+    ok(!(await p.$('.wk-wait')), '送っている間は、ホームに「未保存」と出さない'); await p.waitForTimeout(3200); ok(await rec(y0) === '50x8' && /やったメニューを残しました（1種目/.test(await toastText(p)) && await drafts() === 0 && sent() === 1, '保存できたら、知らせが「残しました」にかわる', [await rec(y0), await toastText(p), sent()]);
+    // 自己ベスト：返事を待たずにお祝い
+    await put1(day(0), 'ベンチプレス', 90, 3); await press(); await p.waitForTimeout(500); ok(/自己ベスト更新/.test(await title(p)), '自己ベストのお祝いは、押してすぐ出る', await title(p)); await closeX(p); await p.waitForTimeout(2700); delete p.hook.saveWorkout; ok(await rec(day(0)) === '90x3,70x8,70x8', '（裏で保存できている）', await rec(day(0)));
     // 実は届いていた（返事だけ来なかった）
-    const y1 = day(-1); await wk(y1); await p.fill('#sheet-root .wk-n', 'スクワット'); await p.keyboard.press('Enter'); await W.nth(0).fill('100'); await R.nth(0).fill('5');
-    p.hook.saveWorkout = async (route, o) => { await call(Object.assign({}, o)); await route.abort('internetdisconnected'); return true; };
-    await p.evaluate(() => document.querySelector('#sheet-root form').requestSubmit()); await p.waitForFunction(() => { const e = document.querySelector('#sheet-root .form-err'); return e && !e.hidden && e.textContent; }, null, { timeout: 15000 }); delete p.hook.saveWorkout; await closeX(p); await go(p, '#home'); p.ops.length = 0; await p.click('[data-act="wk-flush"]'); await p.waitForTimeout(1500);
-    ok(!(await p.$('.wk-wait')) && !p.ops.some((o) => o.op === 'saveWorkout') && (await srv('岡本 蓮')).length === 2, '前の「保存」が届いていたときは、送り直さずに片づける', [p.ops.map((o) => o.op), (await srv('岡本 蓮')).length]);
+    const y1 = day(-1); await put1(y1, 'スクワット', 100, 5); p.hook.saveWorkout = lost; await press(); await p.waitForFunction(() => /電波が弱くて、まだ保存できていません/.test(document.querySelector('#toast-root').innerText), null, { timeout: 15000 }); delete p.hook.saveWorkout;
+    const at1 = (await row(y1)).at; await go(p, '#home'); ok(!!(await wait1(y1)), '返事が来なかったら、「未保存」と出す'); await p.waitForTimeout(1100); await p.click('.wk-wait [data-act="wk-flush"]'); await p.waitForTimeout(1500);
+    ok(!(await p.$('.wk-wait')) && (await srv(ME)).filter((x) => x.d === y1).length === 1 && (await row(y1)).at === at1, '前の「保存」が届いていたときは、送り直しても書き直さずに片づける', [at1, (await row(y1)).at]);
+    // 返事だけ来なかったあとで直して、もう一度「保存」：自分の前の分なので、確かめを求めずに置きかえる
+    const y9 = day(-9); await put1(y9, 'ランジ', 20, 10); p.hook.saveWorkout = lost; await press(); await p.waitForFunction(() => /電波が弱くて/.test(document.querySelector('#toast-root').innerText), null, { timeout: 15000 }); delete p.hook.saveWorkout;
+    await wk(y9); await W.nth(0).fill('25'); await p.waitForTimeout(400); await press(); await p.waitForTimeout(2200); await go(p, '#home'); ok(await rec(y9) === '25x10' && !(await wait1(y9)), '返事だけ来なかったあとで直しても、そのまま保存できる（「ほかの端末で変わった」と言わない）', [await rec(y9), await text(p, '.wk-wait')]);
     // ほかの端末で変わっていた
-    const y2 = day(-2); await wk(y2); await p.fill('#sheet-root .wk-n', 'デッドリフト'); await p.keyboard.press('Enter'); await W.nth(0).fill('120'); await R.nth(0).fill('3'); p.down = true;
-    await p.evaluate(() => document.querySelector('#sheet-root form').requestSubmit()); await p.waitForFunction(() => { const e = document.querySelector('#sheet-root .form-err'); return e && !e.hidden && e.textContent; }, null, { timeout: 15000 }); await closeX(p); p.down = false;
-    await must({ op: 'saveWorkout', token: T['岡本 蓮'], date: y2, items: [{ n: 'ルーマニアンデッドリフト', w: 80, r: 8, s: 1 }], note: '' }); await go(p, '#home'); await p.click('[data-act="wk-flush"]'); await p.waitForTimeout(1600);
-    ok(/ほかの端末で変わっています/.test(await text(p, '.wk-wait')) && (await srv('岡本 蓮')).find((x) => x.d === y2).items[0].n === 'ルーマニアンデッドリフト', 'そのあいだにほかの端末で同じ日が変わっていたら、上書きせずに確かめてもらう', await text(p, '.wk-wait'));
+    const y2 = day(-2); await put1(y2, 'デッドリフト', 120, 3); p.hook.saveWorkout = noNet; await press(); await p.waitForFunction(() => /電波が弱くて/.test(document.querySelector('#toast-root').innerText), null, { timeout: 15000 }); delete p.hook.saveWorkout;
+    await must({ op: 'saveWorkout', token: T[ME], date: y2, items: [{ n: 'ルーマニアンデッドリフト', w: 80, r: 8, s: 1 }], note: '' }); await go(p, '#home'); await p.click('[data-act="wk-flush"]'); await p.waitForTimeout(1600);
+    ok(/ほかの端末で変わっています/.test(await text(p, '.wk-wait')) && (await row(y2)).items[0].n === 'ルーマニアンデッドリフト', 'そのあいだにほかの端末で同じ日が変わっていたら、上書きせずに確かめてもらう', await text(p, '.wk-wait'));
     await p.click('.wk-wait [data-act="wk-open"]'); await p.waitForSelector('#sheet-root .wk-ex'); await p.waitForTimeout(300); ok(/前に保存できなかった内容です/.test(await text(p, '.wk-restored')) && /デッドリフト:120x3/.test(await rows()), '開くと、保存できなかった内容が入っている', await rows());
-    await p.click('#sheet-root button[type="submit"]'); await p.waitForTimeout(1500); ok((await srv('岡本 蓮')).find((x) => x.d === y2).items[0].n === 'デッドリフト', '確かめて「保存」を押せば、保存できる'); if (await title(p)) await closeX(p); await go(p, '#home'); ok(!(await p.$('.wk-wait')), 'お知らせも消える');
+    await press(); await p.waitForTimeout(1500); if (await title(p)) await closeX(p);
+    ok((await row(y2)).items[0].n === 'デッドリフト', '確かめて「保存」を押せば、保存できる', await rec(y2)); await go(p, '#home'); ok(!(await p.$('.wk-wait')), 'お知らせも消える', await text(p, '.wk-wait'));
     // ログインが切れていた
-    const y3 = day(-3); await wk(y3); await p.fill('#sheet-root .wk-n', '懸垂'); await p.keyboard.press('Enter'); await R.nth(0).fill('10');
+    const y3 = day(-3); await put1(y3, '懸垂', '', 10);
     p.hook.saveWorkout = async (route) => { await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: false, error: 'auth', message: 'ログインが必要です。' }) }); return true; };
-    await p.evaluate(() => document.querySelector('#sheet-root form').requestSubmit()); await p.waitForTimeout(700); ok(/ログインし直すと、自動で保存します/.test(await text(p, '#sheet-root .form-err')), 'ログインが切れていたとき：ログインし直すと保存することを伝える', await text(p, '#sheet-root .form-err')); delete p.hook.saveWorkout; await closeX(p);
-    await p.reload(); await p.waitForSelector('.nav'); await p.waitForTimeout(3500); ok((await srv('岡本 蓮')).some((x) => x.d === y3), '開き直したときに、自動で保存する');
+    await press(); await p.waitForTimeout(700); ok(!(await title(p)) && /ログインし直すと、自動で保存します/.test(await toastText(p)), 'ログインが切れていたとき：ログインし直すと保存することを伝える', await toastText(p)); delete p.hook.saveWorkout;
+    await p.reload(); await p.waitForSelector('.nav'); await p.waitForTimeout(3500); ok(!!(await row(y3)), '開き直したときに、自動で保存する');
+    // 送っている途中でアプリを閉じた
+    const y10 = day(-10); await put1(y10, 'ディップス', '', 12); p.hook.saveWorkout = async () => { await new Promise((k) => setTimeout(k, 30000)); return true; }; await press(); await p.waitForTimeout(200); await p.reload(); delete p.hook.saveWorkout; await p.waitForSelector('.nav'); await p.waitForTimeout(3500);
+    ok(await rec(y10) === 'nullx12' && await drafts() === 0, '「保存」を押してすぐアプリを閉じても、次に開いたときに保存する', [await rec(y10), await drafts()]);
     // 保存待ちの分を直しかけてやめた：直しかけは自動で保存しない。お知らせは残る
-    const y4 = day(-4); await wk(y4); await p.fill('#sheet-root .wk-n', 'ランジ'); await p.keyboard.press('Enter'); await R.nth(0).fill('10'); p.down = true; await p.evaluate(() => document.querySelector('#sheet-root form').requestSubmit()); await p.waitForFunction(() => { const e = document.querySelector('#sheet-root .form-err'); return e && !e.hidden && e.textContent; }, null, { timeout: 15000 }); await closeX(p); p.down = false;
+    const y4 = day(-4); await put1(y4, 'ランジ', '', 10); p.hook.saveWorkout = noNet; await press(); await p.waitForFunction(() => /電波が弱くて/.test(document.querySelector('#toast-root').innerText), null, { timeout: 15000 }); delete p.hook.saveWorkout;
     await wk(y4); await R.nth(0).fill('99'); await closeX(p); await go(p, '#home'); await p.evaluate(() => window.dispatchEvent(new Event('online'))); await p.waitForTimeout(1500);
-    ok(!(await srv('岡本 蓮')).some((x) => x.d === y4) && /開いて確かめてから/.test(await text(p, '.wk-wait')), '保存待ちの分を直しかけてやめたら、勝手に保存しない（お知らせは残る）', await text(p, '.wk-wait')); await p.context().close();
+    ok(!(await row(y4)) && /開いて確かめてから/.test(await text(p, '.wk-wait')), '保存待ちの分を直しかけてやめたら、勝手に保存しない（お知らせは残る）', await text(p, '.wk-wait'));
+    // 送っている間に、もう一度開いて直した
+    const y5 = day(-5); await put1(y5, 'ベンチプレス', 60, 8); p.hook.saveWorkout = late(1800); p.ops.length = 0; await press(); await p.waitForTimeout(300); await wk(y5); ok(/いま保存しています/.test(await text(p, '.wk-restored')) && await W.nth(0).inputValue() === '60', '送っている途中の日を開くと、入れた中身と「いま保存しています」が出る', await text(p, '.wk-restored'));
+    await p.waitForTimeout(2200); ok(!(await p.$('.wk-restored')) && await rec(y5) === '60x8', '開いている間に保存できたら、その文が消える', await text(p, '.wk-restored')); await W.nth(0).fill('65'); await p.waitForTimeout(400); await press(); await p.waitForTimeout(2600); ok(await rec(y5) === '65x8' && !(await wait1(y5)), 'そのまま直して、もう一度保存できる', [await rec(y5), await text(p, '.wk-wait')]);
+    await wk(y5); await W.nth(0).fill('70'); await p.waitForTimeout(400); p.ops.length = 0; await press(); await p.waitForTimeout(300); await wk(y5); await W.nth(0).fill('75'); await p.waitForTimeout(400); await press(); await p.waitForTimeout(300); ok(!/^やったメニュー/.test(await title(p)), '送っている間に、直してもう一度「保存」を押せる', await title(p)); await p.waitForTimeout(4600);
+    ok(await rec(y5) === '75x8' && sent() === 2 && !(await wait1(y5)) && await p.evaluate((d) => !Object.keys(JSON.parse(localStorage.getItem('kintoreTest.wkDraft') || '{}')).some((k) => k.endsWith(d)), y5), '続けて送り、あとの中身が残る', [await rec(y5), sent(), await text(p, '.wk-wait')]);
+    await wk(y5); await W.nth(0).fill('80'); await p.waitForTimeout(400); await press(); await p.waitForTimeout(300); await wk(y5); await W.nth(0).fill('85'); await p.waitForTimeout(400); await closeX(p); await wk(day(-6)); await p.waitForTimeout(2600);
+    ok(/やったメニュー/.test(await title(p)) && await rec(y5) === '80x8', '送っている間に別の日を開いても、返事が来たときに勝手に閉じない', await title(p)); delete p.hook.saveWorkout; await closeX(p); await go(p, '#home');
+    ok(!!(await wait1(y5)), '直しかけて閉じた分は残っていて、ホームに出る', await text(p, '.wk-wait')); await p.click('.wk-wait [data-act="wk-open"][data-d="' + y5 + '"]'); await p.waitForSelector('#sheet-root .wk-ex'); await p.waitForTimeout(300); ok(await W.nth(0).inputValue() === '85', '開くと、直した分が入っている', await W.nth(0).inputValue()); await press(); await p.waitForTimeout(1200); ok(await rec(y5) === '85x8', '「保存」で、直した分が残る', await rec(y5));
+    // ほかの端末で同じ日を直したあとに、古い画面から保存する
+    const y7 = day(-7); await must({ op: 'saveWorkout', token: T[ME], date: y7, items: [{ n: 'スクワット', w: 105, r: 5, s: 1 }], note: '' }); await p.reload(); await p.waitForSelector('.nav'); await p.waitForTimeout(2500); await wk(y7); await new Promise((k) => setTimeout(k, 1100)); await must({ op: 'saveWorkout', token: T[ME], date: y7, items: [{ n: 'スクワット', w: 120, r: 3, s: 1 }], note: '' }); await W.nth(0).fill('110'); await p.waitForTimeout(400); await press(); await p.waitForTimeout(1200);
+    ok(/ほかの端末で変わっています/.test(await toastText(p)) && await rec(y7) === '120x3', 'ほかの端末で直したあとの古い画面からは、だまって上書きしない', await toastText(p)); await go(p, '#home'); ok(!!(await wait1(y7)), '入れた分は残っていて、ホームに出る'); await p.click('.wk-wait [data-act="wk-open"][data-d="' + y7 + '"]'); await p.waitForSelector('#sheet-root .wk-ex'); await p.waitForTimeout(300); ok(await W.nth(0).inputValue() === '110', '開くと、入れた数が入っている', await W.nth(0).inputValue()); await press(); await p.waitForTimeout(1500); ok(await rec(y7) === '110x5', '知らせたあとに、もう一度「保存」を押せば置きかえる', await rec(y7));
+    // スマホに空きがなくて控えを残せないとき：これまでどおり、返事を待ってから閉じる
+    await p.evaluate(() => { const f = Storage.prototype.setItem; Storage.prototype.setItem = function (k, v) { if (/wkDraft$/.test(k)) throw new Error('full'); return f.call(this, k, v); }; }); const y6 = day(-6); await wk(y6); await p.fill('#sheet-root .wk-n', 'ベンチプレス'); await p.keyboard.press('Enter'); await W.nth(0).fill('60'); await R.nth(0).fill('8'); await p.waitForTimeout(400); p.hook.saveWorkout = late(1500); await press(); await p.waitForTimeout(600); ok(!!(await title(p)), '控えを残せないときは、返事が来るまで閉じない'); await W.nth(0).fill('65'); await p.waitForTimeout(2200);
+    ok(!!(await title(p)) && await W.nth(0).inputValue() === '65' && /ここまでの内容は保存しました/.test(await text(p, '#sheet-root .form-err')) && await rec(y6) === '60x8', '返事を待つ間に直したら、閉じずに残る', [await title(p), await rec(y6)]); delete p.hook.saveWorkout; await press(); await p.waitForTimeout(1200); ok(!/^やったメニュー/.test(await title(p)) && await rec(y6) === '65x8', 'もう一度「保存」を押すと、直した分も保存できる', [await title(p), await rec(y6)]);
+    await p.context().close();
     // 保存ボタン：長い入力画面
     const q = await open('管理 太郎', { vp: { width: 360, height: 640 } });
     for (const [n, a, d] of [['メニューを作成', 'menu-new', {}], ['型を作る', 'tpl-new', {}], ['種目を登録', 'ex-new', {}], ['部員を編集', 'member-edit', { id: id['岡本 蓮'] }], ['進級', 'promote-open', {}], ['重さの目安', 'lifts-open', {}], ['免除を追加', 'exempt-new', { id: id['岡本 蓮'] }], ['週の目標回数', 'goal-open', {}], ['体重をまとめて', 'body-bulk', {}]]) {
@@ -393,6 +427,41 @@ const JPG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]).toString('base64');
     p = await open('石川 大地'); await p.evaluate(() => { document.documentElement.dataset.theme = 'dark'; }); await p.waitForTimeout(300);
     const low = await p.evaluate(() => { const L = (c) => { const m = c.match(/[\d.]+/g).map(Number), f = (v) => { v /= 255; return v <= .03928 ? v / 12.92 : Math.pow((v + .055) / 1.055, 2.4); }; return .2126 * f(m[0]) + .7152 * f(m[1]) + .0722 * f(m[2]); }; const R = (a, z) => (Math.max(a, z) + .05) / (Math.min(a, z) + .05); const o = {}; const paper = getComputedStyle(document.querySelector('.home-clips')).backgroundColor; const d = document.querySelector('.clip-done'); if (d) o.done = R(L(getComputedStyle(d).color), L(paper)); const t = document.createElement('span'); t.className = 'ttag'; t.textContent = '週5回'; document.querySelector('#main').appendChild(t); const s = getComputedStyle(t); o.tag = R(L(s.color), L(s.backgroundColor)); t.remove(); const w = document.createElement('p'); w.className = 'clip-done wait'; document.querySelector('.home-clips').appendChild(w); o.wait = R(L(getComputedStyle(w).color), L(paper)); w.remove(); return o; });
     ok(low.done >= 4.5 && low.tag >= 4.5 && low.wait >= 4.5, 'ダーク：称号・「今日の1本は出しました」が読みやすい（4.5以上）', low); await p.context().close();
+  }
+
+  if (want('look')) {
+    console.log('■ 幅のせまいスマホで、切れて見えない所がない（2.33.0-t2）');
+    const L = require('../logic.js'), keys = L.badgeList(3).map((x) => x.key); let shift = 0;
+    const p = await open('近藤 蒼', { vp: { width: 360, height: 760 } });
+    // 称号を全部ためす：state の返事の称号を、順に入れかえる
+    p.hook.state = async (route) => { const r = await route.fetch(), j = await r.json(); j.titles = {}; (j.members || []).forEach((m, i) => { j.titles[m.id] = keys[(i + shift) % keys.length]; }); await route.fulfill({ response: r, body: JSON.stringify(j) }); return true; };
+    const cut = [], over = [];
+    for (shift = 0; shift < keys.length; shift += 18) {
+      await go(p, '#rank'); await p.reload(); await p.waitForSelector('.rrank .ttag'); await p.waitForTimeout(1500);
+      for (const tab of ['list', 'max']) {
+        await p.click('[data-act="rank-tab"][data-v="' + tab + '"]'); await p.waitForTimeout(250);
+        for (const w of [320, 360, 375, 390, 412]) for (const z of ['m', 'xl']) {
+          await p.setViewportSize({ width: w, height: 760 }); await p.evaluate((x) => { document.documentElement.dataset.size = x; }, z); await p.waitForTimeout(60);
+          (await p.evaluate(() => [...document.querySelectorAll('.rrank .ttag')].filter((e) => { const r = e.closest('.rname').getBoundingClientRect(), b2 = e.getBoundingClientRect(); return b2.width < 20 || b2.right > r.right + 1 || e.scrollWidth > e.clientWidth + 1 || document.elementFromPoint && e.offsetParent === null; }).map((e) => e.textContent))).forEach((t) => cut.push(tab + w + z + ' ' + t));
+        }
+      }
+      await p.evaluate(() => { document.documentElement.dataset.size = 'm'; });
+    }
+    ok(!cut.length, 'ランキング・マックス：どの称号も、切れずに見える（幅320〜412px・文字「標準」「特大」）', cut.slice(0, 6));
+    await go(p, '#cal', 900);
+    for (const w of [320, 360, 375, 390, 412]) for (const z of ['s', 'm', 'l', 'xl']) {
+      await p.setViewportSize({ width: w, height: 760 }); await p.evaluate((x) => { document.documentElement.dataset.size = x; }, z); await p.waitForTimeout(60);
+      const r = await p.evaluate(() => { const e = document.querySelector('.matrix-wrap.week'), t = e.querySelector('td.msum').getBoundingClientRect(); return { over: e.scrollWidth - e.clientWidth, sum: t.right <= e.getBoundingClientRect().right + 1, name: [...e.querySelectorAll('.mname a')].filter((a2) => a2.scrollWidth > a2.clientWidth + 1).length }; });
+      if (r.over > 0 || !r.sum || r.name) over.push([w, z, r]);
+    }
+    ok(!over.length, '週のカレンダー：横に動かさなくても、右はしの「回」まで見える・名前も切れない', over.slice(0, 4)); await p.context().close();
+    // 金色の上の字（通算○回 達成）と、グラフの「目標」
+    const q = await open('近藤 蒼'); const con = {};
+    for (const t of ['light', 'dark']) con[t] = await q.evaluate((th) => {
+      document.documentElement.dataset.theme = th; const box = document.createElement('div'); box.innerHTML = '<span class="self-m">通算</span><span class="mile-n">50</span><div style="background:var(--paper)"><svg class="bchart"><text class="goal-t">目標</text></svg></div>'; document.querySelector('#main').appendChild(box);
+      const L2 = (c) => { const m = c.match(/[\d.]+/g).map(Number), f = (v) => { v /= 255; return v <= .03928 ? v / 12.92 : Math.pow((v + .055) / 1.055, 2.4); }; return .2126 * f(m[0]) + .7152 * f(m[1]) + .0722 * f(m[2]); }, R = (x, z) => +((Math.max(x, z) + .05) / (Math.min(x, z) + .05)).toFixed(2);
+      const g = (e) => getComputedStyle(box.querySelector(e)), o = { self: R(L2(g('.self-m').color), L2(g('.self-m').backgroundColor)), mile: R(L2(g('.mile-n').color), L2(g('.mile-n').backgroundColor)), goal: R(L2(g('.goal-t').fill), L2(getComputedStyle(box.querySelector('div')).backgroundColor)) }; box.remove(); return o; }, t);
+    ok(Object.values(con).every((o) => Object.values(o).every((v) => v >= 4.5)), '「通算○回 達成」とグラフの「目標」の字が読みやすい（明るい画面・ダークとも 4.5以上）', con); await q.context().close();
   }
 
   ok(!errors.length, '画面のエラーなし' + (errors.length ? '：' + errors.slice(0, 5).join(' / ') : ''));

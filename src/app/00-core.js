@@ -19,7 +19,7 @@
   const pinchList = (d, idx, today, g, from) => memo('pinch', idx, [today, g, from].join('|'), () => L.pinchList(d, idx, today, g, from));
   const feedEvents = (d, idx, today, g, life, n) => memo('feed', idx, [today, g, n].join('|'), () => L.feedEvents(d, idx, today, g, life, n));
   const API = window.KINTORE_API;
-  const VERSION = '2.33.0-t1';
+  const VERSION = '2.34.0-t1';
   const WD = ['日', '月', '火', '水', '木', '金', '土'];
   const PERM = { admin: '管理者', manager: 'マネージャー', captain: '主将', leader: '副主将', member: '一般部員', guest: '見るだけ' };
   // 権限を選ぶ一覧の並び
@@ -56,7 +56,7 @@
   // 端末の保存場所（localStorage・約5MB）は、同じ github.io の本番・テスト環境・会計アプリで分け合っている。
   // いっぱいで書けないときは、また取ってこられるもの（前に読み込んだ情報・アイコンの写真など）から消して書き直す（F-017）。
   // ログイン（token）・送れていない動画の一覧（clipQueue）・記録の下書きなどは消さない。会計アプリのものにはさわらない
-  const SPARE = ['state2', 'icons', 'clipTimes'];
+  const SPARE = ['state2', 'icons', 'clipTimes', 'homeSeen'];
   const OTHER_SP = SP === 'kintore.' ? 'kintoreTest.' : 'kintore.'; // 同じ場所を使う、もう一方の環境（本番⇔テスト）
   const store = {
     get(k, d) { try { const v = localStorage.getItem(SP + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
@@ -90,11 +90,44 @@
     const morph = (kind || 'swap') === 'swap';
     if (morph) nameMorphs();
     try {
-      const t = document.startViewTransition(() => { fn(); if (morph) nameMorphs(); });
-      t.finished.catch(() => {}).then(() => { clearMorphs(); if (root.dataset.vt === (kind || 'swap')) delete root.dataset.vt; });
+      const t = VTN = document.startViewTransition(() => { fn(); if (morph) nameMorphs(); });
+      t.finished.catch(() => {}).then(() => { if (VTN !== t) return; VTN = null; clearMorphs(); delete root.dataset.vt; }); // もう次の切りかわりが始まっていたら触らない
       t.ready.catch(() => {});
-    } catch (e) { delete root.dataset.vt; fn(); }
+    } catch (e) { VTN = null; delete root.dataset.vt; fn(); }
   }
+  // ---------- 切りかわりの途中のタップ（2.34.0） ----------
+  // 画面が切りかわる動き（約0.4秒）の間は、動きの絵が画面全体をおおっていて、押してもボタンに届かなかった（続けて押すと2つ目が効かない）。
+  // 触ったらすぐ動きを終わらせて、新しい画面のボタンに届くようにする。
+  // それでもクリックが届かない・動きの絵に当たったことになる端末のために、触った場所を覚えておき、代わりに押す（2回押したことにはしない）
+  let VTN = null, vtap = null, vmute = null;
+  const vtSkip = () => { try { VTN.skipTransition(); } catch (x) { /* もう終わった */ } };
+  const vtPress = (v) => {
+    const el = document.elementFromPoint(v.x, v.y), b = el && el.closest('[data-act], a[href], button, summary, label, input, select');
+    if (!b || b.disabled) return;
+    vmute = { x: v.x, y: v.y, until: Date.now() + 400 };
+    if (isField(b)) b.focus();
+    b.click();
+  };
+  window.addEventListener('pointerdown', (e) => { if (VTN && e.pointerType !== 'touch') vtSkip(); }, { capture: true, passive: true });
+  window.addEventListener('touchstart', (e) => {
+    vtap = null;
+    if (!VTN || e.touches.length > 1) return;
+    const t = e.touches[0]; vtap = { x: t.clientX, y: t.clientY, at: Date.now(), timer: 0 }; vtSkip();
+  }, { capture: true, passive: true });
+  window.addEventListener('touchmove', (e) => { const v = vtap, t = e.touches[0]; if (v && t && (Math.abs(t.clientX - v.x) > 10 || Math.abs(t.clientY - v.y) > 10)) vtap = null; }, { capture: true, passive: true });
+  window.addEventListener('touchcancel', () => { vtap = null; }, { capture: true, passive: true });
+  window.addEventListener('touchend', () => {
+    const v = vtap; if (!v) return;
+    if (Date.now() - v.at > 500) { vtap = null; return; } // 長押しは、押したことにしない
+    v.timer = setTimeout(() => { if (vtap === v) { vtap = null; vtPress(v); } }, 120); // ふつうは指を離してすぐ届く。iPhone は、触ったときと離したときで下にある物がちがうと、クリックを出さない
+  }, { capture: true, passive: true });
+  window.addEventListener('click', (e) => {
+    if (!e.isTrusted) return;
+    if (vmute) { const m = vmute; vmute = null; if (Date.now() < m.until && Math.abs(e.clientX - m.x) < 30 && Math.abs(e.clientY - m.y) < 30) { e.stopImmediatePropagation(); e.preventDefault(); return; } } // 代わりに押したあとで、遅れて届いた分
+    const v = vtap; if (!v) return;
+    vtap = null; clearTimeout(v.timer);
+    if (e.target === document.documentElement) { e.stopImmediatePropagation(); vtPress(v); } // 動きの絵に当たった
+  }, true);
   /** 触ったときの小さな手ごたえ（対応する Android だけ） */
   const tick = (ms) => { try { if (navigator.vibrate && !reduceMotion()) navigator.vibrate(ms || 8); } catch (e) { /* なし */ } };
 
@@ -146,7 +179,7 @@
     if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname) && !store.get('swdev', 0)) return;
     navigator.serviceWorker.register('sw.js').then((reg) => {
       PWA.reg = reg;
-      if (S.data && !gated()) loadPush().then(() => { if (S.route.name === 'settings') render(); });
+      if (S.data && !gated()) loadPush().then(() => { if (S.route.name === 'settings') renderBg(); });
       const watch = (w) => { if (!w) return; w.addEventListener('statechange', () => { if (w.state === 'installed' && navigator.serviceWorker.controller) { PWA.waiting = w; showUpdate(); } }); };
       if (reg.waiting && navigator.serviceWorker.controller) { PWA.waiting = reg.waiting; showUpdate(); }
       watch(reg.installing);
@@ -160,7 +193,9 @@
   let touched = false;
   ['pointerdown', 'keydown'].forEach((t) => window.addEventListener(t, () => { touched = true; }, { once: true, capture: true }));
   function showUpdate() {
-    if (PWA.waiting && !touched && Date.now() - BOOT_AT < 8000 && !(store.get('clipQueue', []) || []).length) { PWA.waiting.postMessage('skipWaiting'); return; }
+    const q = me() ? qMine() : qList(); // 送っている途中の動画（前にこの端末を使っていた人の分は、送らずに残してあるだけなので数えない：2.34.0）
+    // カメラを開いているとき（アイコンの長押しからなど）も、自分では切りかえない（2.34.0）
+    if (PWA.waiting && !touched && Date.now() - BOOT_AT < 8000 && !q.length && !$('#cam-root .cam')) { PWA.waiting.postMessage('skipWaiting'); return; }
     if ($('#update-bar')) return;
     const el = document.createElement('div');
     el.id = 'update-bar'; el.className = 'update-bar'; el.setAttribute('role', 'status');
@@ -417,6 +452,14 @@
   // 下のメニューの並び（「撮る」「記録」があるか）と見出しの役割の表示だけに使う覚え書き（B-011）。
   // 開き直した直後（前の情報を出して、サーバーに確かめている間）も並びが変わらないように。権限はいつもサーバーで確かめる
   const tokTail = () => String(S.token || '').slice(-8);
+  // 前に開いたときのホームの内容（2.34.0）：あとから届くカード（自分の今日のやったメニュー・幹部の「自己ベストを更新した人」）を、開いたときから出しておく。
+  // 前は2〜8秒後に出て、下の物がずれていた。だれのログインで読んだか（tk）を付け、ログアウト・ログイン切れで消す（forgetSeen）
+  function homeSeen(k) { const o = store.get('homeSeen', null); return o && o.tk === tokTail() ? o[k] : undefined; }
+  function homeKeep(k, v) {
+    const o = store.get('homeSeen', null), n = o && o.tk === tokTail() ? o : { tk: tokTail() };
+    if (JSON.stringify(n[k]) === JSON.stringify(v)) return;
+    n[k] = v; store.set('homeSeen', n);
+  }
   function navHint() { const h = S.token ? store.get('navHint', null) : null; return h && h.tk === tokTail() ? h : null; }
   function saveNavHint(d) {
     const m = d && d.me;
@@ -438,7 +481,7 @@
 
   // ---------- 通信 ----------
   // 待つ時間の上限（電波が弱くて返事が来ないとき、ずっと待たない）。読むだけは15秒、保存などは30秒
-  const READ_OPS = { workouts: 1, wkPRs: 1, state: 1, memberHistory: 1, logs: 1, feedbackList: 1, feedbackMine: 1, sessions: 1, trash: 1, menuArchive: 1, clips: 1, clipVideo: 1, aiChats: 1, aiUsage: 1, aiProgress: 1 };
+  const READ_OPS = { workouts: 1, wkPRs: 1, state: 1, memberHistory: 1, logs: 1, feedbackList: 1, feedbackMine: 1, sessions: 1, trash: 1, menuArchive: 1, clips: 1, clipVideo: 1, aiChats: 1, aiUsage: 1, aiProgress: 1, perfStats: 1 };
   const RESEND_OK = { saveRecords: 1, saveRecordsWeek: 1, saveWorkout: 1 }; // 送り直しても二重にならない
   // 押し直しても二重にできない操作（作るもの：A-012）。同じ中身で送り直すときは同じ印（rid）を付け、サーバーは2回目に1回目の結果を返す。
   // 返事が来たら（うまくいった・中身のまちがい）印を捨てる。時間切れ・通信のエラー・混雑のときだけ残す（押し直しのため）。サーバーの ONCE_OPS と同じ
@@ -481,6 +524,8 @@
   const NET_MAX = 2, NET_BG_MAX = 1;
   // aiProgress（2.32.0-t17）：AIを待っている間の様子見も裏のもの（押した操作を先に）
   const BG_OPS = { clipThumbs: 1, icons: 1, aiProgress: 1 };
+  /** READ_OPS のほかで、画面の中身を変えない操作 */
+  const NO_CHANGE = { ping: 1, wkNames: 1, clientError: 1 };
   const NET = { n: 0, bg: 0, q: [] };
   function netNext() {
     while (NET.n < NET_MAX && NET.q.length) {
@@ -565,7 +610,8 @@
     }
     // AIに聞く（答えまで何分もかかることがある）は「2本まで」に数えない（2.32.0-t17）：数えると、そのあいだ保存・動画・ページの読み込みが1本ずつになり、
     // ■で止めてすぐ次を聞くと、ほかの操作が全部待たされていた。AIは1台から1つずつ（AI.sending）で、サーバーでも同時に10人までにしている
-    const free = op === 'aiAsk' ? () => {} : await netTake(!!(opt && opt.bg) || !!BG_OPS[op]);
+    // 動画の「送る」の知らせ（clipStart）も待たせない（2.34.0）：小さくて1回だけ。前は、裏の読み込みが終わるまで最大2秒待っていた
+    const free = op === 'aiAsk' || op === 'clipStart' ? () => {} : await netTake(!!(opt && opt.bg) || !!BG_OPS[op]);
     const W = autoResend(op) && !TIMEOUT_RETRY[op];
     const C = !!CLIP_TRY[op]; // 動画を送る通信（2.31.5）
     const tries = TIMEOUT_RETRY[op] ? TRY_MS : C ? clipTries(op) : W ? W_TRY_MS : null;
@@ -605,7 +651,8 @@
     const body = Object.assign({ op: op, device: DEVICE }, payload || {}), ln = loginN;
     if (S.token) body.token = S.token;
     if (S.viewToken) body.viewToken = S.viewToken;
-    S.after = null;
+    if (!(READ_OPS[op] || BG_OPS[op] || NO_CHANGE[op])) S.after = null; // 書く操作の返事に付いてきた最新の情報は、読むだけの操作では古くならない（2.34.0。前は消えて、もう1往復していた）
+    if (op === 'login' || op === 'register') body.after = {}; // その人の最新の情報も、一緒にもらう（2.34.0。前は、ログインのあとにもう1往復していた）
     if (AFTER_OPS[op] && S.data && S.data.range && S.data.today === todaySrv()) body.after = { from: S.data.range.from, to: S.data.range.to };
     const ctl = typeof AbortController === 'function' ? new AbortController() : null;
     const timer = ctl ? setTimeout(() => ctl.abort(), waitMs || (op === 'aiAsk' ? 390000 : op === 'aiFileStart' || op === 'aiFileChunk' ? 180000 : op === 'clipUpload' || op === 'clipVideo' ? 60000 : op === 'clipDraft' ? 20000 : READ_OPS[op] || op === 'ping' ? 15000 : 30000)) : 0;
@@ -668,10 +715,12 @@
   });
 
   function setData(d) {
+    const was = (me() || {}).id || '';
     S.data = d;
     checkServerVersion(d);
     const gate = d.locked || d.needLogin || d.pinGate; // pinGate：最初の暗証番号のまま（変更するまで中身は来ない：D-002）
     S.idx = gate ? null : L.buildIndex(d);
+    if (gate || (d.loginAll && !d.me)) camGate(was); else if (d.loginAll) camReady(); // カメラを開いている間に届いた（2.34.0。40-clips.js）
     if (!gate && d.loginAll) clipCacheSync(); // 読み込み済みの動画の一覧を、新しい state にそろえる
     // 全員ログイン（setlog）：「わたし」はログインした本人だけ。選手なら自分の名前を自動で選び、選手でない人（幹部・見るだけ）は、
     // 前の版でこの端末に選んでいた名前を消す（名前を選ぶ画面はもう無いので、残ると別の人が「わたし」になる）
@@ -684,20 +733,29 @@
     (d.stamps || []).forEach((x) => { S.stampMap[x.t + '|' + x.e] = x; });
     if (S.token && !d.me) forgetSeen(!!(d.loginAll || d.needLogin)); // ログインが切れた（期限切れ・登録を消された）
     saveNavHint(d);
-    if (!gate) { d.savedAt = Date.now(); store.set('state2', d); }
+    if (!gate) { d.savedAt = Date.now(); d.savedBy = tokTail(); store.set('state2', d); } // savedBy：どのログインの印で読んだか（次に開いたとき、同じ印なら「わたし」も使う）
   }
+  /** 今の情報を端末にしまい直す（2.34.0）：自分の操作で変わった分（出した動画・つけた記録など）も、次に開いたときすぐ出るように。
+   *  前は、サーバーから読んだときの分だけだったので、動画を出したあとに開き直すと、数秒のあいだ「まだ出していない」に見えることがあった。
+   *  しまうのは、同じログインで、この起動でサーバーから読めている情報だけ */
+  function stateKeep() {
+    if (!S.data || !S.data.members || !S.lastLoad || S.data.savedBy !== tokTail() || gated() || S.data.pinGate) return;
+    store.set('state2', S.data);
+  }
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') stateKeep(); });
+  window.addEventListener('pagehide', stateKeep);
   /** 画面と端末が覚えている中身を忘れる（ログアウトしたとき・ログインが切れたとき）。all：全員ログイン版（端末にしまった前の情報も消す：E-011）。
    *  2.32.0-t20：ログアウトとログイン切れで別々に書いてあったものを、ここ1つにまとめた。画面が新しく何かを覚えるようにしたら、ここにも足す。
    *  送り残しの動画と入れかけのやったメニューは、ここでは消さない（ログインが切れただけの人が、ログインし直して続けられるように。どちらも部員ごとに分けてある） */
   function forgetSeen(all) {
-    S.token = ''; store.del('token'); store.del('navHint'); pendingOldPin = ''; S.after = null; S.clipSending = false; loginN++;
+    S.token = ''; store.del('token'); store.del('navHint'); store.del('homeSeen'); wkPressed.clear(); pendingOldPin = ''; S.after = null; S.clipSending = false; loginN++;
     if (all) { // 動画の絵・再生した動画も端末に残さない（F-004・F-005）
       store.del('state2'); store.del('thumbPrune'); THUMB.clear(); clipUrlsDrop();
       S.clipCache = {}; S.clipErr = {}; S.clipThumb = {}; S.clipWait = {};
     }
     aiReset(); // AIの会話・付けたファイル・入れかけの質問も
     formForget(); // 入れかけの入力（2.33.0）
-    S.wk = {}; S.wkErr = {}; S.wkPR = null; S.wkNames = null; S.hist = {}; S.logs = null; S.archive = null; S.fb = null; S.fbMine = null;
+    Object.keys(WKP).forEach((k) => delete WKP[k]); S.wk = {}; S.wkErr = {}; S.wkPR = null; S.wkNames = null; S.hist = {}; S.logs = null; S.archive = null; S.fb = null; S.fbMine = null;
   }
   /** その日の記録を入れ替え、通算（life）もそろえる（「通算○回」のおめでとうがずれないように） */
   function replaceDay(date, recs) {
@@ -737,7 +795,7 @@
     if (!r || S.loading) return;
     if (from >= r.from && to <= r.to) return;
     await loadState({ from: from < r.from ? L.addDays(from, -14) : r.from, to: to > r.to ? L.addDays(to, 14) : r.to });
-    render();
+    renderBg();
   }
 
   // ---------- トースト・シート ----------
@@ -790,6 +848,19 @@
     $('#toast-root').appendChild(el);
     el._t = setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 300); }, kind === 'err' ? 5000 : 2600);
   }
+  /** 待っている間の知らせ（2.34.0）：回る印と文を出し、終わったら同じ場所で結果の文にかえる。返り値＝終わったときに呼ぶ（文なしなら消すだけ）。6秒たったら先に消す（結果は新しい知らせで出す） */
+  function toastWait(msg) {
+    const el = document.createElement('div');
+    el.className = 'toast wait'; el.innerHTML = '<span class="spin"></span>' + esc(msg);
+    $('#toast-root').appendChild(el);
+    const out = (ms) => { clearTimeout(el._t); el._t = setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 300); }, ms); };
+    out(6000);
+    return (text, kind) => {
+      if (!text) { out(0); return; }
+      if (!el.isConnected || el.classList.contains('out')) { toast(text, kind); return; }
+      el.className = 'toast' + (kind ? ' ' + kind : ''); el.textContent = text; out(kind === 'err' ? 5000 : 2600);
+    };
+  }
   let sheetLocked = false;
   // 閉じるときの動きは「抜け殻」（操作できない複製）で見せる。中身はすぐ消すので、閉じた直後に次のシートを開いても混ざらない
   let sheetGhost = null, ghostAt = 0;
@@ -828,6 +899,7 @@
     }
     root.innerHTML = '';
     FORM = null;
+    if (!SETUP) S.iced = null; // アイコンを決めている途中で閉じた：選んだ写真も手放す（2.34.0）
     document.body.classList.remove('sheet-open');
   }
   // 下に引いて閉じる（スマホの縦長シートだけ。必ず入力してもらうシートは閉じない）

@@ -82,7 +82,8 @@
       loginAll() ? ['shoot', 'all', '今日の1本を撮る（選手）', '2秒の動画で「実施した」・送れないとき',
         steps(['筋トレをしたら、ホームの<b>「今日の1本を撮る」</b>か下の<b>「撮る」</b>', '赤いボタンを押すと<b>2秒</b>撮ります（音なし）。日時と<b>今日の数字</b>は自動で入ります', '見返して<b>「送る」</b>（撮り直すときは「撮り直す」）。押すとすぐ、その日は<b>「実施した」</b>になります', 'メーターが「送り終わりました」になれば完了']) +
         '<ul class="dots"><li><b>iPhone</b>：送り終わるまでアプリを開いたままにしてください（閉じると、次にアプリを開いたときに続きを送ります）</li>' +
-        '<li><b>Android</b>：「待たずに戻る」で閉じても、裏で送ります</li>' +
+        '<li><b>Android</b>：「待たずに戻る」で閉じても、裏で送ります。ホーム画面のアイコンを<b>長押し</b>すると「今日の1本を撮る」が出ます</li>' +
+        '<li>その日に一度アプリを開いていれば、<b>電波がなくても</b>撮れます（つながったら送ります）</li>' +
         '<li>電波が弱くて送れないと、画面の上に<b>「送れていない動画」</b>が出ます。電波のよいところで<b>「送る」</b>を押すと送り直せます</li>' +
         '<li>動画は<b>3か月</b>で消えます。みんなの動画は、ホームの<b>「今日の動画」→「すべて見る」</b>で見られます</li>' +
         '<li>幹部に取り消されると「実施した」が外れます。<b>その日のうちに</b>撮り直すと<b>確認待ち</b>になり、幹部が確認すると「実施した」に戻ります。次の日からはその日の分を撮り直せないので、筋トレしていたら管理者に伝えてください</li>' +
@@ -143,7 +144,7 @@
         '<ul class="dots"><li><b>スマホの「戻る」</b>：開いている入力画面や動画だけが閉じます。一覧に戻ると、見ていた場所のままです</li>' +
         '<li><b>入れかけ</b>：保存しないで閉じても、<b>15分</b>は同じ画面を開くと続きから入れられます（やったメニューは2週間）。いらないときは「捨てる」</li>' +
         '<li><b>動画を続けて見る</b>：開いた動画を<b>左に払う</b>と次の人、右に払うと前の人</li>' +
-        '<li><b>電波がないとき</b>：やったメニューは「保存」を押しておくと、つながったときに自動で保存します（それまではホームに「未保存」と出ます）</li>' +
+        '<li><b>電波がないとき</b>：やったメニューは「保存」を押しておくと、つながったときに自動で保存します（それまではホームに「未保存」と出ます）。動画も、その日に一度アプリを開いていれば撮れて、つながったら送ります</li>' +
         '<li><b>消しまちがえたとき</b>：やったメニューの種目・セットは、消したすぐあとに「元に戻す」が出ます</li></ul>'] : null,
       // AIに聞く（2.32.0-t17）。この文はAIにも「アプリの使い方」として送るので、AI自身の使い方（熟考・履歴・ファイルなど）を聞かれても答えられる
       aiOn() ? ['ai', 'all', 'AIに聞く', '聞き方・記録の下書き・熟考・履歴',
@@ -679,7 +680,7 @@
   function afterLogin() {
     openDeep(); // 通知から開いて、ログインが切れていたとき：ログインしたら、その画面を開く（2.33.0）
     setTimeout(() => {
-      if (gated() || TOUR || $('#guide-root').innerHTML || $('#sheet-root').innerHTML) return;
+      if (gated() || TOUR || $('#guide-root').innerHTML || $('#sheet-root').innerHTML || $('#cam-root .cam')) return; // カメラを開いている間は、上にかぶせない（次に開いたときに出す：2.34.0）
       if (guideDue()) openGuide(0); else if (!maybeNews() && !maybeIconAsk()) maybeRoleTour();
     }, 900);
   }
@@ -768,13 +769,19 @@
   // ---------- アップデート情報（2.28.1。2.31.0 で「新しくなったこと」から名前を変えた）：本番に新しい機能を出したとき、前から使っている人に1回だけ知らせる ----------
   // 新しい機能を出すたびに NEWS の先頭に1つ足して NEWS_REV を上げる。はじめて使う人（紹介を見る人）には出さない
   // who：'player'＝選手だけ・'staff'＝幹部だけ・'all'＝全員（見るだけの人を除く）
-  const NEWS_REV = 8;
+  const NEWS_REV = 9;
   const NEWS = [
+    { rev: 9, ver: '2.34.0', date: '2026-12', title: 'すぐ開いて、すぐ撮れます', items: [
+      { who: 'all', i: 'home', t: '開くのが早くなりました', p: '前に見た内容が<b>すぐ</b>出て、最新の情報が届いたら入れかわります。' },
+      { who: 'player', i: 'cam', t: '開いてすぐ撮れます', p: 'その日に一度開いていれば、<b>電波がなくても</b>撮れます（つながったら送ります）。Android は、アイコンの<b>長押し</b>からも撮れます。' },
+      { who: 'player', i: 'plus', t: '「保存」を待たなくてよくなりました', p: 'やったメニューは、押すと<b>すぐ閉じて</b>、裏で保存します。' },
+      { who: 'all', i: 'check', t: '打った文字が消えません', p: '種目を探している途中などに、打った文字が消えることがあったのを直しました。' }
+    ] },
     { rev: 8, ver: '2.33.0', date: '2026-12', title: '操作しやすくなりました', items: [
       { who: 'all', i: 'back', t: '「戻る」で閉じられます', p: '開いた画面だけが閉じます。一覧に戻ると、<b>見ていた場所のまま</b>です。' },
       { who: 'all', i: 'check', t: '入れかけが残ります', p: '保存しないで閉じても、<b>15分</b>は続きから入れられます。' },
       { who: 'all', i: 'cam', t: '動画を続けて見られます', p: '開いた動画を<b>左右に払う</b>と、次の人に移ります。' },
-      { who: 'player', i: 'plus', t: '電波がなくても大丈夫', p: 'やったメニューは「保存」を押しておくと、<b>つながったときに自動で保存</b>します。' },
+      { who: 'player', i: 'plus', t: '電波がなくても大丈夫', p: 'やったメニューは「保存」を押しておくと、<b>つながったときに自動で保存</b>します。保存の途中で直した分が消えることがあったのも直しました。' },
       { who: 'staff', i: 'users', t: '確認が早くなりました', p: '動画の確認は、<b>次の動画へ自動で</b>進みます。免除の申し込みは、通知を押すと認める画面が開きます。' },
       { who: 'all', i: 'send', t: '要望の「対応済み」が見られます', p: '「要望・不具合を送る」の下に、<b>自分が送ったもの</b>が出ます。' }
     ] },
@@ -826,7 +833,7 @@
   /** 前から使っている人に、まだ見ていない「アップデート情報」を出す。出したら true */
   function maybeNews() {
     const m = me();
-    if (!loginAll() || !m || m.perm === 'guest' || m.mustChange || TOUR || SETUP || gated() || $('#guide-root').innerHTML || $('#sheet-root').innerHTML) return false;
+    if (!loginAll() || !m || m.perm === 'guest' || m.mustChange || TOUR || SETUP || gated() || $('#guide-root').innerHTML || $('#sheet-root').innerHTML || $('#cam-root .cam')) return false;
     if (!+store.get('guided', 0)) return false; // はじめて使う人には出さない（紹介を閉じたときに見たことにする）
     const seen = +store.get('newsSeen', 0) || 0;
     if (seen >= NEWS_REV) return false;
@@ -860,7 +867,7 @@
   const newsAny = () => !!(loginAll() && me() && me().perm !== 'guest' && newsLatest());
   function maybeIconAsk() {
     const m = me(), mm = m && memberById(m.id);
-    if (!iconsOn() || !m || m.perm === 'guest' || !mm || mm.ic || store.get('iconAsk', 0) || TOUR || SETUP || gated() || $('#guide-root').innerHTML || $('#sheet-root').innerHTML) return false;
+    if (!iconsOn() || !m || m.perm === 'guest' || !mm || mm.ic || store.get('iconAsk', 0) || TOUR || SETUP || gated() || $('#guide-root').innerHTML || $('#sheet-root').innerHTML || $('#cam-root .cam')) return false;
     store.set('iconAsk', 1);
     $('#guide-root').innerHTML = '<div class="guide-bg"></div><section class="guide icon-ask" role="dialog" aria-modal="true" aria-label="自分のアイコン">' +
       '<div class="guide-av">' + avatar(mm, 'av-lg') + '</div><h2>自分のアイコンを決めませんか？</h2>' +
@@ -874,7 +881,7 @@
   function clearGuideRoot() { $('#guide-root').innerHTML = ''; if (!$('#sheet-root').innerHTML) document.body.classList.remove('sheet-open'); }
   function maybeRoleTour() {
     const m = me(), key = m && TOUR_FOR[m.perm];
-    if (!key || store.get('tour:' + key, 0) || store.get('tourAsk:' + key, 0) || TOUR || $('#guide-root').innerHTML || $('#sheet-root').innerHTML || !store.get('guided', 0)) return;
+    if (!key || store.get('tour:' + key, 0) || store.get('tourAsk:' + key, 0) || TOUR || $('#guide-root').innerHTML || $('#sheet-root').innerHTML || $('#cam-root .cam') || !store.get('guided', 0)) return;
     store.set('tourAsk:' + key, 1);
     const what = { manager: loginAll() ? '動画の確認と免除の登録' : '記録のつけ方', leader: 'メニューの作り方と部の種目', admin: '部員・役職・部のルールの設定' }[key];
     $('#guide-root').innerHTML = '<div class="guide-bg"></div><section class="guide" role="dialog" aria-modal="true" aria-label="' + esc(TOURS[key].name) + 'の使い方">' +
@@ -888,7 +895,8 @@
 
   function vLogs() {
     if (!can('admin')) return '<p class="empty">操作履歴を見られるのは管理者だけです。</p>';
-    let h = '<div class="sub-h"><a class="ibtn" href="#settings" aria-label="戻る">' + icon('back') + '</a><h1>操作履歴</h1></div>';
+    let h = '<div class="sub-h"><a class="ibtn" href="#settings" aria-label="戻る">' + icon('back') + '</a><h1>操作履歴</h1></div>' +
+      '<div class="toolbar"><button class="btn small" data-act="perf-open">アプリの速さ（部員のスマホ）</button></div>';
     if (!S.logs) { loadLogs(0); return h + '<p class="empty">読み込み中…</p>'; }
     if (!S.logs.list.length) return h + emptyState('list', 'まだ履歴がありません', '');
     h += '<ul class="logs">' + S.logs.list.map((x) =>

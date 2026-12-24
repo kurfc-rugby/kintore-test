@@ -95,9 +95,10 @@
     iconEditorWire();
   }
   function iconEditorWire() {
-    const E = S.iced;
+    const E = S.iced, live = () => S.iced === E; // live：この編集がまだ続いているか（保存が終わった・閉じたあとに届いた動きは、何もしない：2.34.0。前は、画面のエラーになっていた）
     const other = $('#ice-other');
     if (other) other.addEventListener('input', () => {
+      if (!live()) return;
       const v = Array.from(other.value.trim()).slice(0, 4).join('');
       if (!v || /^[\x20-\x7e]+$/.test(v)) return;
       E.emoji = v;
@@ -106,24 +107,28 @@
     });
     ['ice-cam', 'ice-file'].forEach((idn) => {
       const f = $('#' + idn);
-      if (f) f.addEventListener('change', () => { if (f.files && f.files[0]) iconLoadPhoto(f.files[0]); });
+      if (f) f.addEventListener('change', () => { if (live() && f.files && f.files[0]) iconLoadPhoto(f.files[0]); });
     });
     const z = $('#ice-zoom');
-    if (z) z.addEventListener('input', () => { E.zoom = Number(z.value) || 1; iconClamp(); iconDrawCrop(); });
+    if (z) z.addEventListener('input', () => { if (!live()) return; E.zoom = Number(z.value) || 1; iconClamp(); iconDrawCrop(); });
     const cv = $('#ice-crop');
     if (cv && E.img) {
       iconDrawCrop();
       let drag = null;
       cv.addEventListener('pointerdown', (e) => { drag = { x: e.clientX, y: e.clientY, ox: E.x, oy: E.y, k: 256 / cv.getBoundingClientRect().width }; cv.setPointerCapture(e.pointerId); });
-      cv.addEventListener('pointermove', (e) => { if (!drag) return; E.x = drag.ox + (e.clientX - drag.x) * drag.k; E.y = drag.oy + (e.clientY - drag.y) * drag.k; iconClamp(); iconDrawCrop(); });
+      cv.addEventListener('pointermove', (e) => { if (!drag || !live()) return; E.x = drag.ox + (e.clientX - drag.x) * drag.k; E.y = drag.oy + (e.clientY - drag.y) * drag.k; iconClamp(); iconDrawCrop(); });
       const end = () => { drag = null; };
       cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', end);
     }
   }
   function iconLoadPhoto(file) {
-    const url = URL.createObjectURL(file), img = new Image();
-    img.onload = () => { S.iced.img = img; S.iced.zoom = 1; S.iced.x = 0; S.iced.y = 0; iconEditorRedraw(); };
-    img.onerror = () => { URL.revokeObjectURL(url); const e = $('#ice-err'); if (e) { e.hidden = false; e.textContent = 'この写真は読み込めませんでした。別の写真を選んでください。'; } };
+    const E = S.iced, url = URL.createObjectURL(file), img = new Image();
+    img.onload = () => { // 読み終わったら、写真の置き場はすぐ手放す（絵は img が持っている）
+      URL.revokeObjectURL(url);
+      if (!E || S.iced !== E) return; // 読んでいる間に、保存が終わった・閉じた・先へ進んだ
+      E.img = img; E.zoom = 1; E.x = 0; E.y = 0; iconEditorRedraw();
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); const e = S.iced === E && $('#ice-err'); if (e) { e.hidden = false; e.textContent = 'この写真は読み込めませんでした。別の写真を選んでください。'; } };
     img.src = url;
   }
   // 写真は丸の中を必ずうめる（すき間ができない範囲でだけ動かせる）
@@ -137,10 +142,11 @@
     ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, size, size);
     ctx.drawImage(E.img, size / 2 - w / 2 + E.x * size / 256, size / 2 - h / 2 + E.y * size / 256, w, h);
   }
-  function iconDrawCrop() { const cv = $('#ice-crop'); if (cv && S.iced.img) iconDraw(cv.getContext('2d'), 256); }
+  function iconDrawCrop() { const cv = $('#ice-crop'); if (cv && S.iced && S.iced.img) iconDraw(cv.getContext('2d'), 256); }
   async function iconSave(btn, clear) {
     const E = S.iced, m = memberById(me().id);
-    const err = (t) => { const e = $('#ice-err'); if (e) { e.hidden = false; e.textContent = t; } };
+    if (!E) return;
+    const err = (t) => { const e = S.iced === E && $('#ice-err'); if (e) { e.hidden = false; e.textContent = t; } };
     let req;
     if (clear) req = { kind: '' };
     else if (E.kind === 'e') req = { kind: 'e', emoji: E.emoji, color: E.color };
@@ -156,10 +162,11 @@
         m.ic = r.ic || '';
         if (b64ok(r.data)) S.icons[m.id] = { v: r.ic, d: r.data };
         saveIcons();
-        if (E.img && E.img.src) URL.revokeObjectURL(E.img.src);
-        S.iced = null;
-        if (SETUP) { render(); toast('アイコンを決めました'); setupGo(1); return; }
-        closeSheet(); render();
+        const here = S.iced === E; // 待っている間に閉じた・先へ進んだ：いま出ている画面は、そのままにする（2.34.0）
+        if (here) S.iced = null;
+        if (here && SETUP) { render(); toast('アイコンを決めました'); setupGo(1); return; }
+        if (here) closeSheet();
+        render();
         toast(clear ? 'アイコンを外しました' : 'アイコンを変えました');
       } catch (e) { err(e.message); }
     });
@@ -257,6 +264,9 @@
   }
   const jstStamp = () => new Date(nowSrv() + 9 * 3600 * 1000).toISOString().replace('T', ' ').slice(0, 19); // サーバーの時計で（D-013）
   async function openCamera() {
+    if (!me() && (navHint() || {}).player) { // だれかを、まだ確かめていない（前の版から切りかわった直後など。ふだんは前回の「わたし」で開ける）
+      toast(S.loading ? '読み込んでいます。少し待ってから、もう一度押してください' : 'つながらないため、まだ撮れません。電波のよい所で「再読み込み」を押してください', S.loading ? '' : 'err'); return;
+    }
     if (!mePlayer()) { toast('動画を出せるのは選手だけです', 'err'); return; }
     if (dayTaken(S.data.today)) { toast(clipDayLabel(S.data.today) + 'の1本はもう出しました。動画は1日1本です'); return; } // 正しい状態なので、エラーの赤ではなくふつうの知らせ（B-008） // 2.31.0
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !pickMime()) {
@@ -277,7 +287,40 @@
     }, 20000);
     $('#cam-root').innerHTML = camHtml();
     document.body.classList.add('cam-open');
+    camWait();
     await camStart();
+  }
+  // ---------- 開いてすぐカメラを開いたとき（2.34.0）：サーバーの返事が、あとから届く ----------
+  /** 新しい情報が届いた：今日の数字を待っていたら、撮れるようにする。ほかの端末でもう今日の1本を出していたら、知らせて閉じる */
+  function camReady() {
+    if (!$('#cam-root .cam') || CAM.busy || CAM.blob || CAM.meter) return;
+    if (dayTaken(S.data.today)) { camClose(); toast(clipDayLabel(S.data.today) + 'の1本はもう出しました。動画は1日1本です'); return; }
+    if (S.data.clipCode && $('#cam-bottom [data-wait]')) $('#cam-bottom').innerHTML = camButtons('ready');
+  }
+  /** 今日の数字がまだない（日付が変わって最初の起動・電波がない所で開いた）：読みに行く。届けば camReady が撮れるようにする。だめなら「もう一度」を出す。
+   *  前の日の数字のまま撮ると、サーバーに断られて動画が消えるので、届くまで撮らせない */
+  let camWaiting = false;
+  async function camWait() {
+    if (camWaiting || !S.data || S.data.clipCode || !$('#cam-root .cam')) return;
+    const draw = () => { if ($('#cam-bottom [data-wait]') && !(S.data && S.data.clipCode)) $('#cam-bottom').innerHTML = camButtons('ready'); };
+    camWaiting = true; draw();
+    try {
+      while (S.loading) await new Promise((k) => setTimeout(k, 250));
+      if (S.data && !S.data.clipCode && $('#cam-root .cam')) { await loadState(); renderBg(); }
+    } finally { camWaiting = false; }
+    draw();
+  }
+  window.addEventListener('online', () => camWait());
+  /** ログインが切れていた：カメラを閉じる。もう撮ってあれば、撮った人（id）の分として端末に残す（その人がログインし直すと送る） */
+  async function camGate(id) {
+    if (!$('#cam-root .cam')) return;
+    const keep = CAM.blob && !CAM.meter && id;
+    if (keep) {
+      const it = { at: CAM.at, m: id, mime: CAM.mime, buf: await CAM.blob.arrayBuffer(), thumb: CAM.thumb, code: CAM.code, token: '', device: DEVICE };
+      if (await CLIPQ.put(it)) qSet(qList().filter((x) => x.at !== it.at).concat([{ at: it.at, m: id }]).slice(-3));
+    }
+    camMeterStop(); camClose();
+    toast(keep ? 'ログインが切れていました。ログインし直すと、撮った動画を送ります' : 'ログインが切れていました。ログインしてから撮ってください', 'err');
   }
   /** 2.31.0：動画は1日1本。その日（4時区切り）に自分の動画（取り消されていないもの・送っている途中のもの）があるか */
   function dayTaken(day) {
@@ -298,6 +341,10 @@
       '<video id="cam-v" playsinline muted autoplay hidden></video></div>';
   }
   function camButtons(stage) {
+    if (stage === 'ready' && !S.data.clipCode) { // 今日の数字が届くまで撮れない（2.34.0）
+      if (!camWaiting && !S.loading) return '<p class="cam-hint" data-wait="1">今日の数字を受け取れませんでした。電波のよい所で、もう一度押してください。</p><button class="btn primary" data-act="cam-wait">もう一度</button>';
+      return '<p class="cam-hint" data-wait="1">' + (navigator.onLine === false ? '電波がつながると撮れます（今日の数字を受け取るため）' : '今日の数字を受け取っています…') + '</p><button class="cam-shoot" disabled aria-label="撮る（準備中）"><span></span></button>';
+    }
     if (stage === 'ready') return '<p class="cam-hint">' + (L.dayOfAt(jstStamp()) !== jstStamp().slice(0, 10) ? '夜中の4時までに撮った動画は、前の日（' + mdw(S.data.today) + '）の分になります。' : '') + '押すと' + CLIP_SEC + '秒撮ります。日時と今日の数字は自動で入ります</p><button class="cam-shoot" data-act="cam-shoot" aria-label="撮る"><span></span></button>';
     if (stage === 'rec') return '<p class="cam-hint">撮っています…</p><button class="cam-shoot on" disabled aria-label="撮っています"><span></span></button>';
     if (stage === 'paused') return '<button class="btn primary cam-resume" data-act="cam-resume">' + icon('cam') + 'カメラをつける</button>';
@@ -331,9 +378,9 @@
     const c = $('#cam-canvas'), v = $('#cam-v');
     if (!c || !v) return;
     const g = c.getContext('2d');
-    const code = S.data.clipCode;
     const step = () => {
       if (!c.isConnected) return;
+      const code = CAM.busy ? CAM.code : (S.data && S.data.clipCode) || '…'; // 開いたあとに届くことがあるので、毎コマ見る。撮っている間は、撮り始めの数字のまま
       const vw = v.videoWidth, vh = v.videoHeight;
       g.fillStyle = '#000'; g.fillRect(0, 0, CW, CH);
       if (vw && vh) {
@@ -395,7 +442,7 @@
   }
   function camShoot() {
     const c = $('#cam-canvas');
-    if (!c || !CAM.stream || CAM.busy) return;
+    if (!c || !CAM.stream || CAM.busy || !S.data.clipCode) return;
     clearTimeout(CAM.idle); CAM.keepUntil = Date.now() + CAM_KEEP_MS; // 撮った：止めない・送るまでサーバーを起こしておく
     if (S.data.today !== todaySrv()) { // カメラを開いている間に日付が変わった（朝4時）：読み直してから撮ってもらう（A-002・A-006）
       camClose(); toast('日付が変わりました（朝4時）。読み直したので、もう一度撮ってください', 'err');
@@ -552,11 +599,11 @@
   async function syncQueueList() {
     if (!qList().length) return;
     const late = S.stale ? [] : qOther().filter((x) => clipAgeH(x.at) > 24).map((x) => x.at); // 前の人の動画で、もう受け付けないもの（サーバーの CLIP_LATE_HOURS）は消す。サーバーの時計に合わせてから
-    if (late.length) { await dropQueued(late); render(); }
+    if (late.length) { await dropQueued(late); renderBg(); }
     let keys;
     try { keys = await CLIPQ.keys(); } catch (e) { return; } // 読めないときは消さない
     const l = qList().filter((x) => keys.indexOf(x.at) >= 0);
-    if (l.length !== qList().length) { qSet(l); render(); }
+    if (l.length !== qList().length) { qSet(l); renderBg(); }
   }
   const qList = () => store.get('clipQueue', []).filter((x) => x && x.at);
   const qSet = (l) => { if (l.length) store.set('clipQueue', l); else store.del('clipQueue'); };
@@ -722,6 +769,7 @@
       const day = S.data.records.filter((x) => x[1] === d);
       if (!day.some((x) => x[0] === m.id && +x[2] === 1)) { replaceDay(d, day.filter((x) => x[0] !== m.id).concat([[m.id, d, 1, 0, m.id, m.id]])); setData(S.data); }
     }
+    stateKeep();
     return pend;
   }
   /** 送れない動画だった：画面の仮の「実施した」をやめて、サーバーの内容で読み直す */
@@ -787,6 +835,7 @@
       clipUpdated(r.clip);
     }
     if (r.clip && item.thumb) { S.clipThumb = S.clipThumb || {}; S.clipThumb[r.clip.id] = item.thumb; }
+    stateKeep();
     const day = L.dayOfAt(item.at) === S.data.today ? '今日' : mdw(L.dayOfAt(item.at));
     if (stage === 'video') { if (!(CAM.meter && CAM.meter.at === item.at)) toast('動画も送り終わりました'); return; }
     // 「実施した」は押したときに画面で出してあるので、ここでは言わない（前に開いたときの動画を送り直したときだけ言う）
@@ -926,7 +975,7 @@
           qSet(qList().filter((x) => x.at !== q.at));
         }
       });
-    } finally { clipRetrying = false; S.clipSending = false; render(); }
+    } finally { clipRetrying = false; S.clipSending = false; renderBg(); }
     if (loginN !== ln) { clipsResume(); return; } // 送っている間にログインが変わった：新しい人の分があれば、それを送る
     if (left && !CAM.meter) toast((CLIP_WHY[leftWhy] || CLIP_WHY.other)[2], 'err');
     // 送れなかった動画は、電波があれば少しあとで自動で送り直す（サーバーが混んでいたときも）（F-007）。30秒・1分・…と間をあけて6回まで
@@ -990,11 +1039,15 @@
     const c = S.clipCache[key];
     if (Array.isArray(c)) return c;
     const own = from < clipWin() || (extra && extra.queue); // 手元に一覧が無い（読めないと何も出せない）
-    // 最近7日の分は手元の一覧を出しておけるので、裏の読み直しに失敗しても知らせない
-    if (c === undefined && !S.clipErr[key]) loadClips(key, Object.assign({ from: from, to: to }, extra || {}), own ? null : { quiet: true });
+    // 最近7日の分は、手元の一覧（state）と同じもの。state を読んでいる途中・読んだばかり（10秒以内）なら、読みに行かない（2.34.0。前は開くたびに、同じ一覧をもう1回読んでいた）
+    const same = !own && !THUMB.old && (S.loading || Date.now() - S.lastLoad < 10000);
+    // 手元の一覧を出しておけるので、裏の読み直しに失敗しても知らせない
+    if (c === undefined && !S.clipErr[key] && !same) loadClips(key, Object.assign({ from: from, to: to }, extra || {}), own ? null : { quiet: true });
     if (own) return c;
     const mid = extra && extra.memberId;
-    return (S.data.clips || []).filter((x) => !x.local && x.d >= from && x.d <= to && (!mid || x.m === mid)).sort((a, b) => (a.at < b.at ? 1 : -1));
+    const list = (S.data.clips || []).filter((x) => !x.local && x.d >= from && x.d <= to && (!mid || x.m === mid)).sort((a, b) => (a.at < b.at ? 1 : -1));
+    if (same && !S.loading) prefetchClips(list);
+    return list;
   }
   /** サムネイル：画面に出ている順に、まず端末にしまったもの、なければサーバーから8本ずつ取って、届いたものから絵を入れる */
   const THUMB = {
@@ -1106,7 +1159,7 @@
       if (ahead && S.clipWait[key]) { const pl = S.clipWait[key]; delete S.clipWait[key]; return loadClips(key, pl); }
     }
     const waited = !!S.clipWait[key]; delete S.clipWait[key];
-    if (!ahead || waited) render();
+    if (!ahead || waited) renderBg();
     return S.clipCache[key];
   }
   /** 動画を取ってきて、再生できる形（Blob の URL）にする。同じ動画を2回取りに行かない */

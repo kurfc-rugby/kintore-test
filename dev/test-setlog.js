@@ -1159,6 +1159,22 @@ section('やったメニュー（トレーニング内容・任意）：本人�
   ok(api({ op: 'saveWorkout', token: GU, date: today, items: items }).error === 'forbidden', '見るだけの人は残せない');
   w = api({ op: 'saveWorkout', token: MR, date: today, items: [], note: '' });
   ok(w.ok && w.removed && api({ op: 'workouts', token: MR }).workouts.length === 1, '種目もメモも空にして保存すると、その日の分を消す');
+  // 2.33.0-t2：元にした記録の時刻（base）が変わっていて、中身もちがえば上書きしない（おくれて届いた前の「保存」・ほかの端末で直したあとの古い画面）
+  {
+    const d = L.addDays(today, -4), put = (kg, base, note) => { gas.clock.offset += 2000; return api(Object.assign({ op: 'saveWorkout', token: MR, date: d, items: [{ n: 'ベンチプレス', w: kg, r: 5, s: 1 }], note: note || '' }, base === undefined ? {} : { base: base })); };
+    const now = () => api({ op: 'workouts', token: MR, from: d, to: d }).workouts[0] || null, logs = () => gas.sheet('操作履歴').data.filter((r) => r.join('|').includes('やったメニューを記録')).length;
+    const w1 = put(60, ''); ok(w1.ok && w1.workout.at, '初めて入れる日は base が空で保存できる・時刻（at）が返る');
+    const n1 = logs(), w2 = put(60, ''); ok(w2.ok && w2.workout.at === w1.workout.at && logs() === n1, '同じ中身がもう一度届いても（送り直し）、うまくいったことにして、書き直さない・履歴も増やさない');
+    const w3 = put(65, w1.workout.at); ok(w3.ok && w3.workout.items[0].w === 65 && w3.workout.at > w1.workout.at, '今の記録を元に直すと保存できる');
+    const late = put(60, ''); ok(late.error === 'conflict' && now().items[0].w === 65, '途中で止まっていた前の「保存」がおくれて届いても、新しい中身を元に戻さない');
+    ok(put(65, w1.workout.at, 'メモ').error === 'conflict' && now().note === '', 'メモだけちがっても、古い画面からは上書きしない');
+    ok(put(70, now().at).ok && now().items[0].w === 70, '読み直した時刻なら保存できる（もう一度「保存」を押したとき）');
+    ok(put(72.5).ok && now().items[0].w === 72.5, '時刻を送らない前の版の画面は、今までどおり上書きできる');
+    ok(api({ op: 'saveWorkout', token: MR, date: d, items: [], note: '', base: w1.workout.at }).error === 'conflict' && now(), '古い画面からは消せない');
+    gas.clock.offset += 2000; ok(api({ op: 'saveWorkout', token: MR, date: d, items: [], note: '', base: now().at }).removed && !now(), '今の記録を元にすれば消せる');
+    ok(api({ op: 'saveWorkout', token: MR, date: d, items: [], note: '', base: w3.workout.at }).removed, '消したあとにもう一度届いても、消えていることにする（エラーにしない）');
+    ok(put(60, w3.workout.at).error === 'conflict' && !now(), 'ほかの端末で消した日に、古い画面からは入れ直さない');
+  }
   ok(gas.sheet('操作履歴').data.some((row) => row.join('|').includes('やったメニューを記録')) && gas.sheet('操作履歴').data.some((row) => row.join('|').includes('やったメニューを消した')), '操作履歴に残る');
   ok(!('workouts' in api({ op: 'state', token: MR })), 'state には入れない（部員のページを開いたときだけ読む）');
 
@@ -1247,7 +1263,7 @@ section('書く操作の印（rid）：時間切れで送り直しても二重�
   const kc = onceKeys(fsx.readFileSync(pathx.join(__dirname, '../src/app/00-core.js'), 'utf8')), ks = onceKeys(fsx.readFileSync(pathx.join(__dirname, '../gas/Code.gs'), 'utf8'));
   ok(kc && kc === ks && kc.split(',').length >= 40, '印を付ける操作の一覧が、画面とサーバーで同じ（' + kc.split(',').length + '個）');
   const allOps = fsx.readFileSync(pathx.join(__dirname, '../gas/Code.gs'), 'utf8').match(/case '([A-Za-z]+)': return op/g).map((x) => x.slice(6, x.indexOf("'", 6)));
-  const READS = 'ping,state,viewLogin,logout,clips,clipThumbs,clipVideo,icons,logs,memberHistory,menuArchive,trash,sessions,feedbackList,feedbackMine,workouts,wkPRs,wkNames,pushInbox,pushMove,pushRegister,pushUnregister,pushTest,clientError,clipStart,clipDraft,clipDraftDrop,clipUpload,saveRecords,saveRecordsWeek,saveWorkout,aiChats,aiUsage,aiAsk,aiProgress,aiStop,aiFileStart,aiFileChunk'.split(','); /* aiFile〜（2.32.0-t9）：送る位置（off）で二重を防ぐ。画面が自分で送り直す */ // aiAsk は自動で送り直さない（AIの回数を二重に使わない）
+  const READS = 'perfStats,ping,state,viewLogin,logout,clips,clipThumbs,clipVideo,icons,logs,memberHistory,menuArchive,trash,sessions,feedbackList,feedbackMine,workouts,wkPRs,wkNames,pushInbox,pushMove,pushRegister,pushUnregister,pushTest,clientError,clipStart,clipDraft,clipDraftDrop,clipUpload,saveRecords,saveRecordsWeek,saveWorkout,aiChats,aiUsage,aiAsk,aiProgress,aiStop,aiFileStart,aiFileChunk'.split(','); /* aiFile〜（2.32.0-t9）：送る位置（off）で二重を防ぐ。画面が自分で送り直す */ // aiAsk は自動で送り直さない（AIの回数を二重に使わない）
   const miss = allOps.filter((o) => kc.split(',').indexOf(o) < 0 && READS.indexOf(o) < 0);
   ok(!miss.length, '書く操作で印のないものがない（読むだけ・別の仕組みで二重を防ぐもの以外）' + (miss.length ? '：' + miss.join('、') : ''));
 }
@@ -2111,6 +2127,27 @@ section('操作のしやすさ（2.33.0）：自分が送った要望・通知�
   q = api({ op: 'exemptRequest', token: MRt, from: day(20), to: day(21), reason: '試験', note: '' });
   ok(q.ok && api({ op: 'exemptDecide', token: A, id: rid().id, ok: true }).ok && toMe(last(EP2), /認められました/), '認められた通知も同じ');
   gas.clock.offset = off0; api({ op: 'pushUnregister', endpoint: EP1 }); api({ op: 'pushUnregister', endpoint: EP2 });
+}
+
+section('ログイン・登録の返事に、その人の最新の情報を付ける（2.34.0）・ふだんの期間なら作り置き');
+{
+  const D = { device: 'f340f340f340f340' }, strip = (x) => tcStrip(x), pin = 'login-pin-34';
+  const m = api({ op: 'state', token: A }).members.find((x) => x.name === '小川 陽向');
+  api({ op: 'unregister', token: A, memberId: m.id });
+  let g = api0(Object.assign({ op: 'register', memberId: m.id, pin: pin, deviceName: 'Android', after: {} }, D));
+  ok(g.ok && g.token && g._state && g._state.ok && g._state.me.id === m.id && Array.isArray(g._state.members), '登録の返事に、その人の情報が付いてくる', g._state && Object.keys(g._state).length);
+  g = api0(Object.assign({ op: 'login', memberId: m.id, pin: pin, deviceName: 'Android', after: {} }, D));
+  ok(g.ok && strip(g._state) === strip(api0(Object.assign({ op: 'state', token: g.token }, D))) && typeof g._state.now === 'number', 'ログインの返事の情報は、あとから読んだものと同じ');
+  const o = api0(Object.assign({ op: 'login', memberId: m.id, pin: pin, deviceName: 'Android', token: A, after: {} }, D));
+  ok(o._state.me.id === m.id && o._state.me.perm === 'member' && !o._state.regs, '前にほかの人（管理者）がログインしていた端末でも、付いてくるのは、いまログインした人の情報', o._state.me);
+  ok(!api0(Object.assign({ op: 'login', memberId: m.id, pin: pin, deviceName: 'Android' }, D))._state, '頼まれなければ付けない（前の版の画面）');
+  const b = api0(Object.assign({ op: 'login', memberId: m.id, pin: 'chigau-pin', after: {} }, D)); ok(!b.ok && !b._state && b.error === 'login_failed', '暗証番号がちがえば、何も付けない', b);
+  const gs = api({ op: 'guestSave', token: A, name: '見学 三郎', note: '' }), gl = api0(Object.assign({ op: 'login', memberId: gs.guest.id, pin: gs.tempPin, after: {} }, D));
+  ok(gl.ok && gl._state && gl._state.pinGate && !gl._state.members, '最初の暗証番号のままの人には、変えるまで中身を付けない', gl._state && Object.keys(gl._state)); api({ op: 'guestDelete', token: A, id: gs.guest.id });
+  // 作り置き
+  const tk = o.token, T0 = (q) => api0(Object.assign({ op: 'state', token: tk, timing: 1 }, D, q || {})), s0 = T0(), rg = s0.range, hit = (x) => !!(x._t && x._t.laps && 'pubHit' in x._t.laps);
+  const s1 = T0({ from: rg.from, to: rg.to }); ok(hit(s1) && strip(s0) === strip(s1), 'ふだんと同じ期間を付けて読んでも（アプリに戻ったとき）、作り置きを使う。中身も同じ', s1._t && s1._t.laps);
+  const s2 = T0({ from: L.addDays(rg.from, -1), to: rg.to }); ok(!hit(s2) && s2.range.from === L.addDays(rg.from, -1) && s2.records.length >= s1.records.length, 'ちがう期間なら、その期間で作る', s2.range);
 }
 
 section('シートのキャッシュ');

@@ -10,7 +10,7 @@
  * 最初にやること：スプレッドシートのメニュー「筋トレ管理」→「管理者を登録」
  * 詳しくは 04_ドキュメント/筋トレ管理アプリ_使い方と引き継ぎ.md
  */
-const APP_VERSION = '2.33.0-t1';
+const APP_VERSION = '2.34.0-t1';
 const SCHEMA_VERSION = '21'; // 13：トレーニング内容（やったメニュー）のシート。14：マックス測定のシート。15：動画の「審議の理由」の列（2.31.6）。16：部員設定の「動画の特例」の列（2.32.0）。17：AIとの会話のシート（2.32.0）。18：AIとの会話の「題」「続きの候補」「答え方」「消した日時」の列（2.32.0-t8）。19：AIとの会話の「考える深さ」「添付」の列（2.32.0-t9）。20：AIとの会話の「AIの提案」の列（2.32.0-t10）。21：AIとの会話の「モデルごとの時間」「題を変えた人」の列（2.32.0-t17）
 const TZ = 'Asia/Tokyo';
 const SESSION_DAYS = 90;
@@ -203,6 +203,8 @@ function doPost(e) {
   if (req && req.op === 'aiProgress') { const p = aiProgressFast_(req); if (p) return out_(p); }
   const gate = rateGate_(req);
   if (gate) return out_(gate);
+  // 速さの記録（2.34.0）も、設定もシートも読まずにすぐ返す
+  if (req && req.op === 'perf') { try { return out_(opPerf_(req)); } catch (x) { console.error(x); return out_({ ok: true, saved: false }); } }
   const t0 = Date.now();
   LAST_T_ = null;
   const res = handle_(req);
@@ -311,10 +313,11 @@ function handle_(req) {
       try { res = dispatch_(op, ctx); } catch (x) { if (rid) CacheService.getScriptCache().remove(rid); throw x; }
       if (rid) { try { const s = JSON.stringify(res); CacheService.getScriptCache().put(rid, s.length < 90000 ? s : JSON.stringify({ ok: res.ok !== false }), 600); } catch (x) { console.error(x); } }
     }
-    // 書いたあとの最新の情報も一緒に返す（画面が「書く→読み直す」の2往復をしなくて済む）。頼まれたときだけ
+    // 書いたあとの最新の情報も一緒に返す（画面が「書く→読み直す」の2往復をしなくて済む）。頼まれたときだけ。
+    // ログイン・登録（2.34.0）：いまできたログインの印（res.token）で、その人の情報を作る
     if (req.after && typeof req.after === 'object' && res && res.ok !== false && !has_(NO_AFTER, op)) {
       try {
-        const c2 = { req: { token: req.token, viewToken: req.viewToken, device: req.device, from: req.after.from, to: req.after.to }, me: null, view: false };
+        const c2 = { req: { token: res.token || req.token, viewToken: req.viewToken, device: req.device, from: req.after.from, to: req.after.to }, me: null, view: false };
         resolveSession_(c2);
         res._state = stateNow_(c2);
       } catch (x) { console.error(x); } // 作れなくても、書いた結果は返す（画面が読み直す）
@@ -424,6 +427,7 @@ function dispatch_(op, ctx) {
     case 'aiThread': return opAiThread_(ctx);
     case 'aiSettings': return opAiSettings_(ctx);
     case 'aiUsage': return opAiUsage_(ctx);
+    case 'perfStats': return opPerfStats_(ctx);
     case 'saveExercise': return opSaveExercise_(ctx);
     case 'deleteExercise': return opDeleteExercise_(ctx);
     case 'importExercises': return opImportExercises_(ctx);
@@ -431,7 +435,7 @@ function dispatch_(op, ctx) {
   }
 }
 /** 書いたあとの最新の情報を付けない操作（読むだけ・ログインまわり・動画を送るなど） */
-const NO_AFTER = { wkPRs: 1, wkNames: 1, workouts: 1, ping: 1, aiProgress: 1, state: 1, login: 1, logout: 1, register: 1, viewLogin: 1, changePin: 1, clipStart: 1, clipDraft: 1, clipDraftDrop: 1, clipUpload: 1, clipVideo: 1, clips: 1, clipThumbs: 1, icons: 1, logs: 1, sessions: 1, trash: 1, feedbackList: 1, feedbackMine: 1, memberHistory: 1, menuArchive: 1, pushInbox: 1, pushMove: 1, clientError: 1 };
+const NO_AFTER = { perf: 1, perfStats: 1, wkPRs: 1, wkNames: 1, workouts: 1, ping: 1, aiProgress: 1, state: 1, logout: 1, viewLogin: 1, changePin: 1, clipStart: 1, clipDraft: 1, clipDraftDrop: 1, clipUpload: 1, clipVideo: 1, clips: 1, clipThumbs: 1, icons: 1, logs: 1, sessions: 1, trash: 1, feedbackList: 1, feedbackMine: 1, memberHistory: 1, menuArchive: 1, pushInbox: 1, pushMove: 1, clientError: 1 };
 
 /** 許可リスト（ふつうのオブジェクト）に、その名前が本当にあるか。constructor・toString などは「ない」とする（D-001） */
 function has_(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
@@ -763,7 +767,6 @@ function rowArray_(t, o) {
 const APPEND_ONLY = { logs: 1, clipThumbs: 1, records: 1, clipsOld: 1, aiChats: 1 }; // 書き足すとき、まだ読んでいなければ全部を読まずに最後に足す
 function insert_(tkey, objs) {
   if (!objs.length) return;
-  titlesDirty_(tkey);
   if (tkey === 'clips' && REQ_) REQ_.clipDirty = true;
   if (tkey === 'people') bumpPeopleGen_();
   if (APPEND_ONLY[tkey] && !(REQ_ && REQ_.tables[tkey] && !REQ_.tables[tkey].cached)) { if (REQ_ && REQ_.tables[tkey]) delete REQ_.tables[tkey]; append_(tkey, objs); return; }
@@ -802,7 +805,6 @@ function append_(tkey, objs) {
   touch_(tkey);
 }
 function update_(tkey, o) {
-  titlesDirty_(tkey);
   if (tkey === 'clips' && REQ_) REQ_.clipDirty = true;
   if (tkey === 'sessions') bumpSesGen_();
   if (tkey === 'people') bumpPeopleGen_();
@@ -819,7 +821,6 @@ function update_(tkey, o) {
   touch_(tkey);
 }
 function remove_(tkey, o) {
-  titlesDirty_(tkey);
   if (tkey === 'clips' && REQ_) REQ_.clipDirty = true;
   if (tkey === 'sessions') bumpSesGen_(); // 行が消えると、覚えておいたログイン（行の番号つき）を使わない
   if (tkey === 'people') bumpPeopleGen_();
@@ -930,35 +931,58 @@ function rosterLib_() {
   }
   return KurfcRoster;
 }
-// 名簿とポジションは10分だけ覚えておく（毎回ライブラリを呼ばない）。筋トレアプリから名簿を書き換えたときは、すぐ忘れる。
-// 会計アプリで直した名簿は、最大10分おくれて出る。ロックの中（保存するとき）は、いつもライブラリから読み直す
-const ROSTER_TTL = 600;
+// 名簿とポジションは覚えておく（会計アプリのシートを全部読むと2秒くらいかかる）。筋トレアプリから名簿を書き換えたときは、すぐ忘れる。
+// 2.33.0-t2：前は10分で忘れていたので、10分だれも使わないと、次に開いた人が読み直しを待っていた。今は6時間覚えておき、1分以上たっていたら名簿の「版」だけを確かめる。
+// 版は、会計アプリ・筋トレアプリのどちらで直しても、部員シートを手で直しても変わる。ちがっていれば読み直すので、会計アプリで直した名簿は1分以内に出る（前は最大10分）。
+// 版が変わらない直し方（行ごと消した・シートの版の履歴から戻した など）のために、1時間ごとの処理（pushHourly）がリクエストの外で全部を読み直す。
+// ロックの中（保存するとき）は、いつもライブラリから読み直す
+const ROSTER_TTL = 21600, ROSTER_VER_MS = 60000;
+const ROSTER_SYNC_TTL = 600; // 名簿の変化を取り込む確かめ（syncRoster_）は、今までどおり10分ごと
 function rosterInfo_() {
   if (REQ_ && REQ_.rinfo) return REQ_.rinfo;
   let info = null;
   if (!(REQ_ && REQ_.fresh)) {
     const hit = cget_('k:roster');
     if (hit) { try { info = JSON.parse(hit); } catch (x) { info = null; } }
+    if (info && !info.stale) info = rosterSame_(info);
   }
-  if (!info) {
-    const tl = Date.now();
-    try {
-      const list = rosterLib_().list(), pos = rosterLib_().positions();
-      info = { list: list, pos: pos, sig: sha256Hex_(JSON.stringify([list, pos])).slice(0, 16) };
-      rosterBakSave_(info);
-      if (prop_('ROSTER_DOWN')) rosterUp_();
-      try { cput_('k:roster', JSON.stringify(info), ROSTER_TTL); } catch (x) { /* 覚えられなくても動く */ }
-    } catch (x) {
-      // 名簿が読めない（会計アプリの見出し・共有・Google の障害など）：最後に読めた控えで動き、管理者に知らせる（F-026）
-      const bak = rosterBakLoad_();
-      if (!bak) throw x;
-      info = { list: bak.list, pos: bak.pos, sig: bak.sig, stale: bak.at };
-      rosterDown_(bak.at, x);
-      try { cput_('k:roster', JSON.stringify(info), ROSTER_STALE_TTL); } catch (y) { /* noop */ }
-    }
-    if (REQ_) REQ_.lib = Date.now() - tl;
-  }
+  if (!info) info = rosterRead_();
   if (REQ_) REQ_.rinfo = info;
+  return info;
+}
+/** 覚えてある名簿を、まだ使ってよいか。1分以内に確かめてあればそのまま。たっていれば版を見て、同じなら使い、ちがう・確かめられないなら null（読み直す） */
+function rosterSame_(info) {
+  const now = Date.now();
+  if (!info.ver || !(now - info.at < ROSTER_TTL * 1000)) return null; // 前の版が覚えたもの・6時間たったもの（1時間ごとの処理が止まっているとき）
+  if (now - info.vAt < ROSTER_VER_MS && now >= info.vAt) return info;
+  let v = '';
+  try { v = String(rosterLib_().version()); } catch (x) { console.error(x); }
+  if (REQ_) REQ_.lib = Date.now() - now;
+  if (v !== info.ver) return null;
+  info.vAt = now;
+  try { cput_('k:roster', JSON.stringify(info), ROSTER_TTL); } catch (x) { /* 覚えられなくても動く */ }
+  return info;
+}
+/** 名簿を全部読んで覚える。読めなければ、最後に読めた控えで動く */
+function rosterRead_() {
+  const tl = Date.now();
+  let info = null;
+  try {
+    const ver = String(rosterLib_().version()); // 版を先に読む：読んでいる間に名簿が変わったら、次に確かめたときに読み直す
+    const list = rosterLib_().list(), pos = rosterLib_().positions();
+    info = { list: list, pos: pos, sig: sha256Hex_(JSON.stringify([list, pos])).slice(0, 16), ver: ver, at: tl, vAt: tl };
+    rosterBakSave_(info);
+    if (prop_('ROSTER_DOWN')) rosterUp_();
+    try { cput_('k:roster', JSON.stringify(info), ROSTER_TTL); } catch (x) { /* 覚えられなくても動く */ }
+  } catch (x) {
+    // 名簿が読めない（会計アプリの見出し・共有・Google の障害など）：最後に読めた控えで動き、管理者に知らせる（F-026）
+    const bak = rosterBakLoad_();
+    if (!bak) throw x;
+    info = { list: bak.list, pos: bak.pos, sig: bak.sig, stale: bak.at };
+    rosterDown_(bak.at, x);
+    try { cput_('k:roster', JSON.stringify(info), ROSTER_STALE_TTL); } catch (y) { /* noop */ }
+  }
+  if (REQ_) REQ_.lib = Date.now() - tl;
   return info;
 }
 // ---- 名簿の控え（F-026）：名簿が読めるたびに、変わっていればこのスプレッドシートの「名簿の控え」に残す ----
@@ -1108,7 +1132,7 @@ function syncRoster_() {
   // 名簿が前に確かめたときと同じなら、10分のあいだは確かめ直さない（筋トレアプリの中の変更は、その操作が自分で履歴を足す）
   if (cget_('k:synced') === rosterInfo_().sig) return;
   syncRosterNow_();
-  try { cput_('k:synced', rosterInfo_().sig, ROSTER_TTL); } catch (x) { /* noop */ }
+  try { cput_('k:synced', rosterInfo_().sig, ROSTER_SYNC_TTL); } catch (x) { /* noop */ }
 }
 // 名簿を一度でも全部取り込んだか（ROSTER_SYNCED）。取り込んだあとに名簿に増えた人だけ、その日を開始日にする（D-001）
 function rosterSynced_() { return prop_('ROSTER_SYNCED') === '1'; }
@@ -1649,7 +1673,7 @@ function opState_(ctx) {
   if (setlogOn_() && !ctx.me) return loginList_(today);
   // 最初の暗証番号のまま：変更するまで何も見せない（暗証番号を変える画面に要る分だけ：D-002）
   if (ctx.me && ctx.me.mustChange) return { ok: true, version: APP_VERSION, today: today, me: ctx.me, pinGate: true, loginAll: setlogOn_() };
-  const dflt = !ctx.req.from && !ctx.req.to;
+  const dflt = dfltRange_(ctx.req, today);
   // ログインした一般部員・見るだけの人は、見る人と同じ作り置きを使う（幹部だけは毎回作る）
   if (ctx.me && !STAFF[ctx.me.perm] && dflt) {
     const r = pubState_({ req: ctx.req, me: null, view: true }, today); lap_('pub');
@@ -1667,6 +1691,10 @@ function opState_(ctx) {
   const st = buildState_(ctx, today, false).base; lap_('build');
   if (setlogOn_() && ctx.me) { Object.assign(st, clipState_(ctx, today)); lap_('clip'); Object.assign(st, exReqState_(ctx, today)); lap_('exreq'); }
   return st;
+}
+/** 期間の指定がない・ふだんと同じ期間か（2.34.0：アプリに戻ったときの読み直しは、期間を付けて送ってくる。同じなら作り置きを使える） */
+function dfltRange_(req, today) {
+  return (!req.from && !req.to) || (String(req.from || '') === addDays_(today, -DEFAULT_BACK_DAYS) && String(req.to || '') === addDays_(today, DEFAULT_AHEAD_DAYS));
 }
 function pubState_(ctx, today) {
   const key = 'st:' + today + ':' + dataVersion_() + ':' + rosterInfo_().sig;
@@ -3140,16 +3168,12 @@ function opMemberHistory_(ctx) {
 // ---------------------------------------------------------------------------
 // 称号（2.32.0）：記録以外から取れる称号の材料と、部員ごとの「いちばん新しい称号」
 // ---------------------------------------------------------------------------
-// 記録・動画・応援は書く回数が多いので捨てない（10分ごとに数え直す）。マックス・体重・やったメニューは入れた人がすぐ見たいので捨てる
-const TITLE_TABLES = { workouts: 1, maxes: 1, body: 1 };
-const TITLES_SEC = 600;
-const TITLES_KEY = 'k:titles';
-/** 称号にかかわる表を書いたら、覚えておいた「いちばん新しい称号」を捨てる（1回のリクエストで1回だけ） */
-function titlesDirty_(tkey) {
-  if (!TITLE_TABLES[tkey] || (REQ_ && REQ_.titlesDirty)) return;
-  if (REQ_) REQ_.titlesDirty = true;
-  try { CacheService.getScriptCache().remove(TITLES_KEY); } catch (x) { /* noop */ }
-}
+// 「いちばん新しい称号」は、全部の記録・動画・応援・やったメニュー・マックス・体重を読んで数えるので、本物のサーバーで2秒くらいかかる（記録が増えるほど長くなる）。
+// 2.33.0-t2：1時間ごとの処理（pushHourly）が数えて、スクリプトのプロパティ TITLES にしまっておく。画面を開いたときは読むだけ
+// （前は10分ごと、やったメニュー・マックス・体重を書くたびに、次に開いた人が数え終わるのを待っていた）。
+// しまった分がない・古いときだけ、その場で数える：1時間ごとの処理が止まっているとき・1時間ごとの処理を入れないテスト環境。
+// 名前の横の称号は、取ってから最大1時間おくれて変わる。自分のページの称号は、開くたびに数えるのですぐ出る
+const TITLES_OLD_MS = 3 * 3600000, TITLES_OLD_TEST_MS = 3600000;
 /**
  * 称号の材料（logic.js の badgeExtra の xb）。only … { 部員ID: 1 }（なければ全員）
  *  wk … やったメニューを残した日と、その日が10トン以上か（中身は本人と幹部にしか見せないので、重さそのものは返さない）
@@ -3184,10 +3208,14 @@ function badgeExtras_(only) {
   });
   return out;
 }
-/** 部員ごとの、いちばん新しく取った称号 { 部員ID: 称号のキー }。10分（マックス・体重・やったメニューを書くまで）覚えておく */
+/** 部員ごとの、いちばん新しく取った称号 { 部員ID: 称号のキー } */
 function titlesMap_() {
-  const c = CacheService.getScriptCache();
-  try { const hit = c.get(TITLES_KEY); if (hit) return JSON.parse(hit); } catch (x) { /* noop */ }
+  let v = null;
+  try { v = JSON.parse(prop_('TITLES') || 'null'); } catch (x) { v = null; }
+  return v && v.m && Math.abs(Date.now() - v.at) < (hourlyWanted_() ? TITLES_OLD_MS : TITLES_OLD_TEST_MS) ? v.m : titlesCount_();
+}
+/** 数えて、しまっておく */
+function titlesCount_() {
   const today = today_(), goal = weekGoal_(), idx = logicIdx_(), xb = badgeExtras_(null);
   const maxes = maxWire_(null), body = bodyWire_(null);
   const order = {};
@@ -3204,7 +3232,11 @@ function titlesMap_() {
     });
     if (best) out[m.id] = best;
   });
-  try { c.put(TITLES_KEY, JSON.stringify(out), TITLES_SEC); } catch (x) { /* noop */ }
+  try {
+    const s = JSON.stringify({ at: Date.now(), m: out });
+    PropertiesService.getScriptProperties().setProperty('TITLES', s);
+    if (REQ_ && REQ_.props) REQ_.props.TITLES = s;
+  } catch (x) { console.error(x); } // しまえなくても、数えた分は返す
   return out;
 }
 /** 部員ごとの通算の実施回数と最初の記録日 { id: [回数, 最初の日] } */
@@ -3538,6 +3570,13 @@ function opSaveWorkout_(ctx) {
   return withLock_(function () {
     const now = now_();
     const ex = table_('workouts').rows.filter(function (r) { return r.memberId === me.id && r.date === date && !r.deletedAt; })[0] || null;
+    // base（2.33.0-t2）：画面が元にした記録の時刻（at。その日の記録がなければ空）。そのあとで変わっていて、中身もちがうときは上書きしない。
+    // ＝途中で止まっていた前の「保存」がおくれて届いたとき・ほかの端末で直したあとに古い画面から保存したときに、新しい中身が消えないように。base の無い前の版の画面は、今までどおり上書きする
+    if (typeof ctx.req.base === 'string' && (items.length || note || ex)) {
+      const same = !!ex && ex.items === JSON.stringify(items) && String(ex.note || '') === note;
+      if (same) return { ok: true, workout: wkWire_(ex) }; // 同じ中身がもう入っている（送り直しで2回届いたときなど）
+      if ((ex ? wkWire_(ex).at : '') !== ctx.req.base) throw err_('conflict', 'この日の記録が、そのあいだに変わっています。もう一度「保存」を押すと、この内容に置きかえます。');
+    }
     if (!items.length && !note) {
       if (ex) { ex.deletedAt = now; ex.updatedBy = me.id; ex.updatedAt = now; update_('workouts', ex); log_(me, 'やったメニューを消した', date); }
       return { ok: true, removed: true, date: date };
@@ -4214,7 +4253,8 @@ function pushHourly() {
     ensureSchema_();
     if (setlogOn_()) flushCommits_(); // 「送る」のメモが残っていればシートに書く
     // 毎日の作業・毎週のバックアップ・毎月の操作の記録の整理（失敗しても通知は続ける）。それぞれにかかった時間も覚える（F-021）
-    [['daily', dailyMaint_], ['backup', weeklyBackup_], ['logs', archiveLogs_]].forEach(function (f) { const t = Date.now(); try { f[1](); } catch (x) { console.error(x); } T[f[0]] = Date.now() - t; });
+    // 名簿の読み直し（最初に）と称号の数え直し（最後に）も、ここでしておく：画面を開いた人が待たないように（2.33.0-t2）
+    [['roster', rosterRead_], ['daily', dailyMaint_], ['backup', weeklyBackup_], ['logs', archiveLogs_], ['titles', function () { if (setlogOn_()) titlesCount_(); }]].forEach(function (f) { const t = Date.now(); try { f[1](); } catch (x) { console.error(x); } T[f[0]] = Date.now() - t; });
     const now = new Date();
     const hour = +Utilities.formatDate(now, TZ, 'yyyy-MM-dd HH:mm:ss').slice(11, 13);
     const today = today_();
@@ -5516,6 +5556,62 @@ function opClientError_(ctx) {
 }
 
 // ---------------------------------------------------------------------------
+// 速さの記録（2.34.0）：本物のスマホで、アプリを開いてから「中身が見えるまで」「最新の情報が届くまで」に何秒かかったか。1台から1日1回だけ届く
+//   残すのは、日付・版・機種の種類（iPhone・Android・パソコン）・時間の区切りごとの件数だけ。ログインの印も端末の印も受け取らないので、だれの記録かはわからない
+//   スクリプトのプロパティ PERF_（週の月曜）に、{ '12-24|2.34.0|i': '見えるまでの件数/届くまでの件数' } の形で12週間ぶん
+// ---------------------------------------------------------------------------
+const PERF_SEC = [0.5, 1, 1.5, 2, 3, 5, 8]; // 区切り（秒）。画面（90-boot.js）と同じ。区切りより短ければその番号、いちばん後ろは8秒以上
+const PERF_DAY_MAX = 300, PERF_KEEP_WEEKS = 12;
+function opPerf_(req) {
+  const n = PERF_SEC.length + 1, v = String(req.v || ''), k = String(req.k || '');
+  const num = function (x) { return typeof x === 'number' && x >= 0 && x < n && Math.floor(x) === x; };
+  if (!/^\d{1,2}\.\d{1,3}\.\d{1,3}(-t\d{1,3})?$/.test(v) || !/^[iap]$/.test(k) || !num(req.s) || !num(req.f)) return { ok: true, saved: false };
+  const c = CacheService.getScriptCache(), today = today_(), ck = 'perf:' + today, used = parseInt(c.get(ck) || '0', 10);
+  if (used >= PERF_DAY_MAX) return { ok: true, saved: false }; // だれでも送れるので、1日の数を決めておく
+  c.put(ck, String(used + 1), 21600);
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(3000)) return { ok: true, saved: false }; // だれかの保存と重なった：数えなくてよい（保存を待たせない）
+  try {
+    const p = PropertiesService.getScriptProperties(), key = 'PERF_' + weekStartOf_(today), id = today.slice(5) + '|' + v + '|' + k;
+    let w = {}, isNew = false;
+    try { const cur = p.getProperty(key); isNew = !cur; w = JSON.parse(cur || '{}'); } catch (x) { w = {}; }
+    const cnt = perfCounts_(w[id]);
+    cnt[0][req.s]++; cnt[1][req.f]++;
+    w[id] = cnt[0].join(',') + '/' + cnt[1].join(',');
+    const s = JSON.stringify(w);
+    if (s.length > 8500) return { ok: true, saved: false }; // プロパティ1つは9KBまで
+    p.setProperty(key, s);
+    if (isNew) { const cut = 'PERF_' + addDays_(weekStartOf_(today), -7 * PERF_KEEP_WEEKS); p.getKeys().forEach(function (x) { if (/^PERF_\d/.test(x) && x < cut) p.deleteProperty(x); }); }
+    return { ok: true, saved: true };
+  } finally { lock.releaseLock(); }
+}
+function perfCounts_(s) {
+  const n = PERF_SEC.length + 1;
+  return [0, 1].map(function (i) { const a = String(s || '').split('/')[i], l = (a || '').split(',').map(Number); const o = []; for (let j = 0; j < n; j++) o.push(l[j] > 0 ? l[j] : 0); return o; });
+}
+/** 管理者：版と機種の種類ごとの件数（新しい版から） */
+function opPerfStats_(ctx) {
+  requireRole_(ctx, ['admin']);
+  const all = propsAll_(), by = {};
+  Object.keys(all).forEach(function (key) {
+    if (!/^PERF_\d/.test(key)) return;
+    let w = {};
+    try { w = JSON.parse(all[key]); } catch (x) { return; }
+    const ws = key.slice(5);
+    Object.keys(w).forEach(function (id) {
+      const a = id.split('|'), g = a[1] + '|' + a[2], cnt = perfCounts_(w[id]);
+      let d = ws.slice(0, 4) + '-' + a[0]; if (d < ws) d = (+ws.slice(0, 4) + 1) + '-' + a[0]; // 年をまたぐ週
+      const r = by[g] || (by[g] = { v: a[1], k: a[2], from: d, to: d, s: perfCounts_('')[0], f: perfCounts_('')[1] });
+      if (d < r.from) r.from = d; if (d > r.to) r.to = d;
+      cnt[0].forEach(function (x, i) { r.s[i] += x; }); cnt[1].forEach(function (x, i) { r.f[i] += x; });
+    });
+  });
+  const rows = Object.keys(by).map(function (g) { return by[g]; });
+  rows.sort(function (a, b) { return a.v === b.v ? (a.k < b.k ? -1 : 1) : KLogic.newerVersion(a.v, b.v) ? -1 : 1; });
+  return { ok: true, sec: PERF_SEC, rows: rows.slice(0, 30) };
+}
+
+// ---------------------------------------------------------------------------
 // 要望・不具合を送る（v2.9。だれでも。1人（ログインしていなければ1端末）1日10件・部全体で40件まで）。管理者は一覧で見て「対応済み」にする
 // ---------------------------------------------------------------------------
 function feedbackWire_(f) {
@@ -5773,7 +5869,7 @@ const CLIP_KEEP_DAYS = 90;           // 動画は3か月で消す（ドライブ
 const CLIP_MAX_BYTES = 2 * 1024 * 1024;
 const CLIP_LATE_HOURS = 24;          // 撮ってから24時間以内に届いたものだけ
 const CLIP_MIMES = { 'video/mp4': 'mp4', 'video/webm': 'webm', 'video/quicktime': 'mov' };
-const LOGIN_FREE = { ping: 1, state: 1, login: 1, register: 1, logout: 1, pinRequest: 1, clientError: 1, pushInbox: 1, pushMove: 1, pushUnregister: 1 };
+const LOGIN_FREE = { perf: 1, ping: 1, state: 1, login: 1, register: 1, logout: 1, pinRequest: 1, clientError: 1, pushInbox: 1, pushMove: 1, pushUnregister: 1 };
 
 function setlogOn_() {
   if (REQ_ && REQ_.setlogOn != null) return REQ_.setlogOn; // 1回の実行で何度も聞くので覚えておく
